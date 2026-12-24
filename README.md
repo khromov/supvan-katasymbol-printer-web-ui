@@ -202,6 +202,10 @@ SUPRINT Android app. Models listed only in SupvanEditor are not hardware-tested:
   The portrait/landscape toggle edits the label turned a quarter turn (remembered per label); the
   design is rendered in that frame and the bitmap is turned 90° back onto the label just before
   printing, so the printer drivers are unchanged.
+  `npm run test:roundtrip` checks that templates survive export and import: it draws a set of designs
+  (`scripts/roundtrip/cases.ts`) in headless Chrome, exports them, imports the files in a new browser
+  profile and compares the editor's canvas pixel by pixel; then it damages the files on purpose to show
+  that a missing element or a shift of one dot is noticed. It needs Google Chrome (or `CHROME_PATH`).
 - `src/lib/catalog/`: label catalogs extracted from the official app (`npm run catalog <app.js>`).
   `npm run catalog:download` fetches Supvan's server catalogs (what the Android apps show) into
   `src/lib/catalog/server/`; the E10/T10 list comes from there, as KatasymbolEditor has none.
