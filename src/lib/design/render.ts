@@ -280,9 +280,16 @@ function drawTable(ctx: CanvasRenderingContext2D, el: TableElement, w: number, h
 }
 
 const processedImages = new Map<string, HTMLCanvasElement>();
+/** A number per loaded image (there is one Image per src), to tell images apart in cache keys. */
+const imageIds = new WeakMap<HTMLImageElement, number>();
+let nextImageId = 1;
 
 function processImage(el: ImageElement, img: HTMLImageElement, wPx: number, hPx: number, invert: boolean) {
-	const key = `${el.src.length}:${el.src.slice(-64)}:${wPx}x${hPx}:${el.threshold}:${el.dither}:${!!el.colorAsBlack}:${invert}`;
+	// By the image itself, not by a part of its src: two different files can have the same length
+	// and the same ending, and would then be drawn as the same picture.
+	let id = imageIds.get(img);
+	if (!id) imageIds.set(img, (id = nextImageId++));
+	const key = `${id}:${wPx}x${hPx}:${el.threshold}:${el.dither}:${!!el.colorAsBlack}:${invert}`;
 	const hit = processedImages.get(key);
 	if (hit) return hit;
 	const c = document.createElement('canvas');
@@ -320,9 +327,12 @@ function processImage(el: ImageElement, img: HTMLImageElement, wPx: number, hPx:
 					if (x + 1 < c.width) gray[i + c.width + 1] += err / 16;
 				}
 			}
-			// Only the dark dots are drawn: in white when inverted, on the black box drawElement fills.
-			d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = invert ? 255 : 0;
-			d.data[i * 4 + 3] = on ? 255 : 0;
+			// Plain: the dark dots in black, the rest clear. Inverted: the negative, every dot opaque
+			// (dark ones white, the rest black), so the picture is its own black box and covers exactly
+			// the dots the plain one does. A box filled behind it would stick out along the edges,
+			// where filling and drawing an image round a partly covered dot differently.
+			d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = invert && on ? 255 : 0;
+			d.data[i * 4 + 3] = invert || on ? 255 : 0;
 		}
 	}
 	cx.clearRect(0, 0, c.width, c.height);
@@ -378,10 +388,12 @@ function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: nu
 	}
 	const invert = !!el.invert;
 	const ink = invert ? '#fff' : '#000';
-	if (invert) {
+	const blackBox = () => {
 		ctx.fillStyle = '#000';
 		ctx.fillRect(0, 0, w, h);
-	}
+	};
+	// An inverted image brings its own black (see processImage).
+	if (invert && el.type !== 'image') blackBox();
 	switch (el.type) {
 		case 'text':
 			drewTone = drawText(ctx, el, w, h, scale, ink, el.ditherEmoji === false ? undefined : tone);
@@ -423,7 +435,11 @@ function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: nu
 				const processed = processImage(el, img, Math.round(w * devScale), Math.round(h * devScale), invert);
 				ctx.imageSmoothingEnabled = false;
 				ctx.drawImage(processed, 0, 0, w, h);
-			} else void loadImage(el.src);
+			} else {
+				// Not loaded yet: the box alone stands in for an inverted image, as before.
+				if (invert) blackBox();
+				void loadImage(el.src);
+			}
 			break;
 		}
 	}

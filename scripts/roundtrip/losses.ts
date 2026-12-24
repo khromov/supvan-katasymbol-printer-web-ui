@@ -10,6 +10,12 @@ export interface TemplateFile {
 	elements: Element[];
 }
 
+/**
+ * Name of the case with two pictures that are easily taken for each other: its first two elements
+ * are a narrow and a wide bar. Here because both the page (cases.ts) and the test need it.
+ */
+export const LOOKALIKES = 'two pictures alike at both ends';
+
 export interface Loss {
 	/** Case whose file is damaged. */
 	name: string;

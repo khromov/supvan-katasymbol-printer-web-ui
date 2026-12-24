@@ -35,6 +35,8 @@ export class Chrome {
 	private listeners = new Set<(m: Message) => void>();
 	private input: Writable;
 	private exited: Promise<void>;
+	/** Why Chrome is no longer running, once it isn't. */
+	private gone: string | null = null;
 	private dir: string;
 
 	/** Runs with its own profile in `dir`, talking over a pipe (no debugging port to collide on). */
@@ -65,6 +67,7 @@ export class Chrome {
 		this.input.on('error', () => {});
 		this.exited = new Promise((resolve) => {
 			const gone = (why: string) => {
+				this.gone = why;
 				for (const p of this.pending.values()) p.reject(new Error(why));
 				this.pending.clear();
 				resolve();
@@ -91,6 +94,8 @@ export class Chrome {
 	}
 
 	send(method: string, params: Params = {}, sessionId?: string): Promise<Message['result']> {
+		// Nothing will answer once Chrome is gone: fail now, or the caller waits for ever.
+		if (this.gone) return Promise.reject(new Error(this.gone));
 		const id = this.nextId++;
 		return new Promise((resolve, reject) => {
 			this.pending.set(id, { resolve, reject });

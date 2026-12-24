@@ -206,7 +206,8 @@ SUPRINT Android app. Models listed only in SupvanEditor are not hardware-tested:
   (`scripts/roundtrip/cases.ts`) in headless Chrome, exports them, imports the files in a new browser
   profile and compares the editor's canvas pixel by pixel; then it damages the files on purpose to show
   that a missing element or a shift of one dot is noticed. Images set to white on black are also checked
-  to be the negative of the plain picture. It needs Google Chrome (or `CHROME_PATH`).
+  to be the negative of the plain picture and to change nothing around it, and two pictures whose data
+  is alike at both ends must not be drawn as each other. It needs Google Chrome (or `CHROME_PATH`).
 - `src/lib/catalog/`: label catalogs extracted from the official app (`npm run catalog <app.js>`).
   `npm run catalog:download` fetches Supvan's server catalogs (what the Android apps show) into
   `src/lib/catalog/server/`; the E10/T10 list comes from there, as KatasymbolEditor has none.
