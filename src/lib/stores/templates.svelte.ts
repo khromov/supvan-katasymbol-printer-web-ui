@@ -112,9 +112,15 @@ class TemplatesStore {
 		return this.write(this.list.map((t) => (t.id === id ? { ...editor.design, id, name: t.name, savedAt: Date.now() } : t)));
 	}
 
+	/** Rename a template. A name another template already has is refused, so names stay unique. */
 	rename(id: string, name: string): boolean {
 		name = name.trim();
 		if (!name) return false;
+		if (this.list.some((t) => t.id !== id && sameName(t.name, name))) {
+			this.notice = null;
+			this.error = `There is already a template named "${name}", so the name was not changed.`;
+			return false;
+		}
 		return this.write(this.list.map((t) => (t.id === id ? { ...t, name } : t)));
 	}
 
