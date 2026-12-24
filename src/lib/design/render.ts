@@ -10,8 +10,10 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 	if (cached?.complete) return Promise.resolve(cached);
 	return new Promise((resolve, reject) => {
 		const img = cached ?? new Image();
-		img.onload = () => resolve(img);
-		img.onerror = reject;
+		// Listeners, not onload/onerror: a design can use the same image twice, and a second call
+		// while it is still loading must not replace the first call's handlers and leave it waiting.
+		img.addEventListener('load', () => resolve(img), { once: true });
+		img.addEventListener('error', reject, { once: true });
 		if (!cached) {
 			img.src = src;
 			images.set(src, img);
