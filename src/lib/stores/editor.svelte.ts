@@ -1,4 +1,4 @@
-import { newId, type DesignElement } from '../design/model';
+import { newId, type DesignElement, type ElementGeometry } from '../design/model';
 import type { LabelSpec } from '../printer/types';
 
 const STORAGE_KEY = 'katasymbol-web:v1';
@@ -167,15 +167,16 @@ class EditorStore {
 	}
 
 	/**
-	 * Edit the label in portrait or landscape. The design is scaled to fit the turned label and
-	 * centered, like switching labels; the choice is remembered for this label.
+	 * Edit the label in portrait or landscape. The first time, the design is scaled to fit the
+	 * turned label and centered, like switching labels; switching back restores it (see
+	 * `turnElements`). The choice is remembered for this label.
 	 */
 	setOrientation(o: Orientation) {
 		if (o === this.orientation) return;
 		this.checkpoint();
 		const old = this.view;
 		this.orientations = { ...this.orientations, [this.label.id]: o };
-		this.fitElements(old, this.view);
+		this.turnElements(old, this.view);
 		this.persist();
 	}
 
@@ -349,20 +350,96 @@ class EditorStore {
 		const dx = (next.lengthMm - old.lengthMm * s) / 2;
 		const dy = (next.widthMm - old.widthMm * s) / 2;
 		if (!Number.isFinite(s) || s <= 0 || (Math.abs(s - 1) <= 1e-6 && !dx && !dy)) return;
-		for (const el of this.elements) {
-			el.x = el.x * s + dx;
-			el.y = el.y * s + dy;
-			el.w *= s;
-			el.h *= s;
-			if (el.type === 'text' && !el.fit) el.size = Math.max(4, Math.round(el.size * s * 2) / 2);
-			if (el.type === 'shape') el.thickness = Math.max(0.2, el.thickness * s);
-			if (el.type === 'table') {
-				el.size = Math.max(3, Math.round(el.size * s * 2) / 2);
-				el.borderWidth = Math.max(0.15, el.borderWidth * s);
-				el.padding *= s;
-			}
-		}
+		for (const el of this.elements) scaleElement(el, s, dx, dy);
 	}
+
+	/**
+	 * Lay the design out in the label's other orientation. Scaling it to fit on every switch would
+	 * shrink it each time (both directions scale down), so each element records where it was:
+	 * one that hasn't been moved or resized since the last switch goes back there exactly, and
+	 * switching back and forth loses nothing. The rest (a first switch, new and changed elements)
+	 * are scaled by the same factor as the restored ones, so the design stays in proportion, or
+	 * to fit the turned label when nothing is restored.
+	 */
+	private turnElements(old: LabelSpec, next: LabelSpec) {
+		const from: [number, number] = [old.lengthMm, old.widthMm];
+		const to: [number, number] = [next.lengthMm, next.widthMm];
+		const before = this.elements.map(geometryOf);
+		const restore = this.elements.map((el, i) => {
+			const t = el.turn;
+			const usable =
+				t && Array.isArray(t.view) && t.view[0] === from[0] && t.view[1] === from[1] && isGeometryLike(t.at, before[i]) && isGeometryLike(t.back, before[i]);
+			return usable && sameGeometry(t.at, before[i]) ? t.back : null;
+		});
+		// The restored elements' own scale; the middle one, in case some were shrunk to stay on the label.
+		const ratios = restore.flatMap((g, i) => (g && before[i].w > 0 && g.w > 0 ? [g.w / before[i].w] : [])).sort((a, b) => a - b);
+		let s = ratios.length ? ratios[ratios.length >> 1] : Math.min(to[0] / from[0], to[1] / from[1]);
+		if (!Number.isFinite(s) || s <= 0) s = 1;
+		this.elements.forEach((el, i) => {
+			const back = restore[i];
+			if (back) {
+				setGeometry(el, back);
+			} else {
+				// About the label's centre, like fitElements.
+				scaleElement(el, s, (to[0] - from[0] * s) / 2, (to[1] - from[1] * s) / 2);
+				if (isOnLabel(before[i], from)) keepOnLabel(el, to);
+			}
+			el.turn = { view: to, at: geometryOf(el), back: before[i] };
+		});
+	}
+}
+
+/** Scale an element by `s` about the origin and move it by (dx, dy). */
+function scaleElement(el: DesignElement, s: number, dx: number, dy: number) {
+	el.x = el.x * s + dx;
+	el.y = el.y * s + dy;
+	el.w *= s;
+	el.h *= s;
+	if (el.type === 'text' && !el.fit) el.size = Math.max(4, Math.round(el.size * s * 2) / 2);
+	if (el.type === 'shape') el.thickness = Math.max(0.2, el.thickness * s);
+	if (el.type === 'table') {
+		el.size = Math.max(3, Math.round(el.size * s * 2) / 2);
+		el.borderWidth = Math.max(0.15, el.borderWidth * s);
+		el.padding *= s;
+	}
+}
+
+const GEOMETRY_KEYS = ['x', 'y', 'w', 'h', 'size', 'thickness', 'borderWidth', 'padding'] as const;
+
+/** Everything `scaleElement` changes. */
+function geometryOf(el: DesignElement): ElementGeometry {
+	const g: ElementGeometry = { x: el.x, y: el.y, w: el.w, h: el.h };
+	if (el.type === 'text' || el.type === 'table') g.size = el.size;
+	if (el.type === 'shape') g.thickness = el.thickness;
+	if (el.type === 'table') {
+		g.borderWidth = el.borderWidth;
+		g.padding = el.padding;
+	}
+	return g;
+}
+
+function setGeometry(el: DesignElement, g: ElementGeometry) {
+	const target = el as unknown as Record<string, number>;
+	for (const k of GEOMETRY_KEYS) if (g[k] !== undefined) target[k] = g[k];
+}
+
+/** `g` (possibly read from a file) has finite numbers for exactly the fields `like` has. */
+function isGeometryLike(g: unknown, like: ElementGeometry): g is ElementGeometry {
+	if (!g || typeof g !== 'object') return false;
+	const v = g as Record<string, unknown>;
+	return GEOMETRY_KEYS.every((k) => (like[k] === undefined ? v[k] === undefined : typeof v[k] === 'number' && Number.isFinite(v[k]))) && (v.w as number) >= 0 && (v.h as number) >= 0;
+}
+
+const sameGeometry = (a: ElementGeometry, b: ElementGeometry) => GEOMETRY_KEYS.every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) <= 1e-6);
+
+const isOnLabel = (g: ElementGeometry, [w, h]: [number, number]) => g.x >= -1e-6 && g.y >= -1e-6 && g.x + g.w <= w + 1e-6 && g.y + g.h <= h + 1e-6;
+
+/** Shrink (only when it is larger than the label) and move an element so it lies on the label. */
+function keepOnLabel(el: DesignElement, [w, h]: [number, number]) {
+	const k = Math.min(1, el.w > 0 ? w / el.w : 1, el.h > 0 ? h / el.h : 1);
+	if (k < 1) scaleElement(el, k, (el.x + el.w / 2) * (1 - k), (el.y + el.h / 2) * (1 - k));
+	el.x = Math.max(0, Math.min(el.x, w - el.w));
+	el.y = Math.max(0, Math.min(el.y, h - el.h));
 }
 
 export const editor = new EditorStore();

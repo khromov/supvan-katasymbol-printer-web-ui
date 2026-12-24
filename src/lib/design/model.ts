@@ -2,6 +2,21 @@
 
 export type Rotation = 0 | 90 | 180 | 270;
 
+/** The part of an element that is scaled with the label: its box and the sizes inside it. */
+export interface ElementGeometry {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	/** Font size (text, table). */
+	size?: number;
+	/** Line thickness (shape). */
+	thickness?: number;
+	/** Table border width and cell padding. */
+	borderWidth?: number;
+	padding?: number;
+}
+
 interface Base {
 	id: string;
 	x: number;
@@ -11,6 +26,12 @@ interface Base {
 	rotation: Rotation;
 	/** Print white-on-black inside the element box. */
 	invert?: boolean;
+	/**
+	 * Written when the label's orientation is switched: the element's geometry before the switch
+	 * (`back`) and after it (`at`), on a label shown as `view` (length x width in mm). While the
+	 * element is still at `at`, switching back restores `back` exactly instead of scaling it again.
+	 */
+	turn?: { view: [number, number]; at: ElementGeometry; back: ElementGeometry };
 }
 
 export interface TextElement extends Base {
