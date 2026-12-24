@@ -10,7 +10,8 @@
 // Both drawings come from the same browser, so they have to be identical: a share of the label's
 // pixels would not do as the limit, since a small icon is less than 1% of a label. To show that
 // nothing slips through, the exported files are then damaged on purpose (an element dropped, moved by
-// one dot, a setting lost) and every damaged file has to be noticed.
+// one dot, a setting lost) and every damaged file has to be noticed: drawn differently, or refused
+// by the import when the damage took away something a design must have.
 //
 //   npx tsx scripts/test-roundtrip.ts                run the test (needs Google Chrome, or CHROME_PATH)
 //   npx tsx scripts/test-roundtrip.ts --out <dir>    also write every drawing there as PNG
@@ -202,6 +203,11 @@ async function run(chrome: Chrome, url: string) {
 		damage(data);
 		const after = await call(page, 'importDamaged', JSON.stringify(data), file, switchToo);
 		const wanted = before as InPage.Views;
+		if ('refused' in after) {
+			// The app wouldn't open the file at all, which is noticing it as plainly as can be.
+			const total = wanted.dots.width * wanted.dots.height;
+			return { differ: total, total, match: 0, ofInk: 100, size: `refused: ${after.refused}` };
+		}
 		const dots = compare(wanted.dots, after.dots);
 		return dots.differ || !after.switched ? dots : compare(wanted.switched, after.switched);
 	};

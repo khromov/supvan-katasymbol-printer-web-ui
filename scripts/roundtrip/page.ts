@@ -122,9 +122,13 @@ export async function importOne(json: string, fileName: string): Promise<Views |
 	return views();
 }
 
-/** Import a file with one template and return only the dots and, when asked, the dots after switching orientation. */
-export async function importDamaged(json: string, fileName: string, switchToo: boolean): Promise<{ dots: Shot; switched?: Shot }> {
-	await importText(json, fileName);
+/**
+ * Import a file with one template and return only the dots and, when asked, the dots after
+ * switching orientation; or why the app refused the file (a damaged one may lack a required field).
+ */
+export async function importDamaged(json: string, fileName: string, switchToo: boolean): Promise<{ dots: Shot; switched?: Shot } | { refused: string }> {
+	await templates.importFile(new File([json], fileName, { type: 'application/json' }));
+	if (templates.error) return { refused: templates.error };
 	await redrawn();
 	const dots = await shot();
 	templates.remove(templates.list[templates.list.length - 1].id);

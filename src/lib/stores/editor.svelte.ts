@@ -1,5 +1,6 @@
 import { newId, type DesignElement, type ElementGeometry } from '../design/model';
-import type { LabelSpec } from '../printer/types';
+import type { Family, LabelSpec } from '../printer/types';
+import { printer } from './printer.svelte';
 
 const STORAGE_KEY = 'katasymbol-web:v1';
 
@@ -8,12 +9,23 @@ export type Orientation = 'portrait' | 'landscape';
 /** A complete label design: what templates save and load. */
 export interface LabelDesign {
 	label: LabelSpec;
+	/**
+	 * The printer family the label belongs to: a label only exists in its own family's catalog.
+	 * Absent in templates saved before it was recorded.
+	 */
+	family?: Family;
 	orientation: Orientation;
 	elements: DesignElement[];
 }
 
 /** How a label comes in its own frame (lengthMm x widthMm); square counts as landscape. */
 export const nativeOrientation = (label: LabelSpec): Orientation => (label.lengthMm >= label.widthMm ? 'landscape' : 'portrait');
+
+/** The orientation in which `label` is edited turned, or not turned. */
+const orientationWhen = (label: LabelSpec, turned: boolean): Orientation => {
+	const native = nativeOrientation(label);
+	return turned ? (native === 'landscape' ? 'portrait' : 'landscape') : native;
+};
 
 /**
  * The label turned a quarter turn, as the editor shows it in the other orientation. The editor's
@@ -146,6 +158,7 @@ class EditorStore {
 	get design(): LabelDesign {
 		return {
 			label: $state.snapshot(this.label) as LabelSpec,
+			family: printer.family,
 			orientation: this.orientation,
 			elements: $state.snapshot(this.elements) as DesignElement[]
 		};
@@ -157,6 +170,10 @@ class EditorStore {
 	 */
 	loadDesign(d: LabelDesign) {
 		this.checkpoint();
+		// Design for the family the label is from. Under another family the label isn't in the
+		// catalog, and the label picker would swap it for one that is (rescaling the design) the
+		// next time the page loads.
+		if (d.family) printer.setPreferredFamily(d.family);
 		if (d.label.id !== this.label.id) this.labelAuto = false;
 		this.label = clone(d.label);
 		this.orientations = { ...this.orientations, [d.label.id]: d.orientation };
@@ -202,7 +219,13 @@ class EditorStore {
 	}
 
 	private snapshot() {
-		return JSON.stringify({ elements: $state.snapshot(this.elements), label: $state.snapshot(this.label), orientations: $state.snapshot(this.orientations) });
+		return JSON.stringify({
+			elements: $state.snapshot(this.elements),
+			label: $state.snapshot(this.label),
+			orientations: $state.snapshot(this.orientations),
+			labelAuto: this.labelAuto,
+			family: printer.preferredFamily
+		});
 	}
 
 	/** Record the current state before a change, for undo. */
@@ -216,6 +239,12 @@ class EditorStore {
 
 	private restore(raw: string) {
 		const s = JSON.parse(raw);
+		// Following the printer's label, and the printer family, go with the label: a step that
+		// changes the label (opening a template, picking another one) also brings those back.
+		if (s.label.id !== this.label.id) {
+			if (typeof s.labelAuto === 'boolean') this.labelAuto = s.labelAuto;
+			if (s.family) printer.setPreferredFamily(s.family);
+		}
 		this.elements = s.elements;
 		this.label = s.label;
 		if (s.orientations) this.orientations = s.orientations;
@@ -315,10 +344,12 @@ class EditorStore {
 	 * elements keep their size and stay centered.
 	 */
 	resizeLabel(label: LabelSpec) {
+		if (this.label.lengthMm === label.lengthMm && this.label.widthMm === label.widthMm) return;
 		const old = this.view;
-		const next = this.viewOf(label);
-		if (old.lengthMm === next.lengthMm && old.widthMm === next.widthMm) return;
+		const turned = this.turned;
+		const next = turned ? turnedLabel(label) : label;
 		this.checkpoint();
+		this.keepTurned(label, turned);
 		const dx = (next.lengthMm - old.lengthMm) / 2;
 		const dy = (next.widthMm - old.widthMm) / 2;
 		for (const el of this.elements) {
@@ -332,23 +363,39 @@ class EditorStore {
 	/** Switch label, scaling the layout uniformly so it keeps its composition. */
 	setLabel(label: LabelSpec, auto = this.labelAuto) {
 		const old = this.label;
-		this.labelAuto = auto;
 		if (old.id === label.id && old.lengthMm === label.lengthMm && old.widthMm === label.widthMm) {
+			this.labelAuto = auto;
 			this.label = label;
 			this.persist();
 			return;
 		}
+		// Before labelAuto changes, so undo brings it back along with the label.
 		this.checkpoint();
+		this.labelAuto = auto;
 		const from = this.viewOf(old);
-		// Another label: keep editing the design the way it is laid out, instead of showing the new
-		// label however it was last shown, which would rescale the design to a differently shaped
-		// frame. An empty label that was never turned has nothing to keep and opens as it comes.
-		if (label.id !== old.id && (this.elements.length || this.orientations[old.id])) {
+		if (label.id === old.id) {
+			// The same label at another size, e.g. a roll back at its catalog length.
+			this.keepTurned(label, this.turned);
+		} else if (this.elements.length || this.orientations[old.id]) {
+			// Another label: keep editing the design the way it is laid out, instead of showing the
+			// new label however it was last shown, which would rescale the design to a differently
+			// shaped frame. An empty label that was never turned has nothing to keep and opens as
+			// it comes.
 			this.orientations = { ...this.orientations, [label.id]: this.carriedOrientation(old, label) };
 		}
 		this.fitElements(from, this.viewOf(label));
 		this.label = label;
 		this.persist();
+	}
+
+	/**
+	 * Keep `label`, the current label at a new size, turned or not as it is now. The stored
+	 * orientation says portrait or landscape, and which of the two is the label's own flips when
+	 * its length crosses its width; without this a shortened roll would suddenly count as turned
+	 * and print sideways.
+	 */
+	private keepTurned(label: LabelSpec, turned: boolean) {
+		if (turned || this.orientations[label.id]) this.orientations = { ...this.orientations, [label.id]: orientationWhen(label, turned) };
 	}
 
 	/** The orientation for `next` that continues the one `old` (the current label) is edited in. */
@@ -357,8 +404,7 @@ class EditorStore {
 		// Same shape on screen: portrait stays portrait.
 		if (!square(old) && !square(next)) return this.orientation;
 		// A square label looks the same both ways, so keep whether the design is printed turned.
-		const native = nativeOrientation(next);
-		return this.turned ? (native === 'landscape' ? 'portrait' : 'landscape') : native;
+		return orientationWhen(next, this.turned);
 	}
 
 	/** Scale the layout uniformly from one editor frame to another, keeping its composition. */
