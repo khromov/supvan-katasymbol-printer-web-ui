@@ -13,6 +13,9 @@
 // one dot, a setting lost) and every damaged file has to be noticed: drawn differently, or refused
 // by the import when the damage took away something a design must have.
 //
+// Comparing a drawing with itself can't tell that both are wrong the same way. Images drawn white on
+// black used to come out as solid black boxes, so those are also compared with the plain picture.
+//
 //   npx tsx scripts/test-roundtrip.ts                run the test (needs Google Chrome, or CHROME_PATH)
 //   npx tsx scripts/test-roundtrip.ts --out <dir>    also write every drawing there as PNG
 import fs from 'node:fs';
@@ -22,7 +25,7 @@ import zlib from 'node:zlib';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createServer } from 'vite';
 import { Chrome, type Page } from './roundtrip/chrome.ts';
-import { LOSSES, type TemplateFile } from './roundtrip/losses.ts';
+import { LOOKALIKES, LOSSES, type TemplateFile } from './roundtrip/losses.ts';
 import type * as InPage from './roundtrip/page.ts';
 
 /** How a design looks, or why it can't be seen. */
@@ -70,6 +73,67 @@ function compare(a: InPage.Shot, b: InPage.Shot): Diff {
 		if (pa[i] !== WHITE || pb[i] !== WHITE) ink++;
 	}
 	return { differ, total, match: 100 - (differ / total) * 100, ofInk: ink ? (differ / ink) * 100 : 0, size: null };
+}
+
+/** The editor's labels print at 8 dots per mm. */
+const DOTS_PER_MM = 8;
+
+/**
+ * Compare an image drawn white on black with the same image drawn plain, inside its box: every pixel
+ * has to be white in one and inked in the other. Leaves out the box's outermost pixels, which it may
+ * cover only in part. With `exact` (the size of a pixel is known exactly) the pixels just around the
+ * picture also have to be the same in both. Returns what is wrong, or null.
+ */
+function notNegative(inverted: InPage.Shot, plain: InPage.Shot, perMm: number, box: { x: number; y: number; w: number; h: number }, exact: boolean): string | null {
+	if (inverted.width !== plain.width || inverted.height !== plain.height) return `sizes differ: ${inverted.width}×${inverted.height} and ${plain.width}×${plain.height}`;
+	const a = pixels(inverted);
+	const b = pixels(plain);
+	// Ink is dark and opaque (near black in the dots view, black in the smooth one); a pale grey isn't.
+	const ink = (p: number) => p >>> 24 === 255 && (p & 0xff) < 128 && ((p >> 8) & 0xff) < 128 && ((p >> 16) & 0xff) < 128;
+	let total = 0;
+	let white = 0;
+	let same = 0;
+	let neither = 0;
+	let outside = 0;
+	// The box in pixels. A picture is drawn on the pixels whose centre lies in its box.
+	const x0 = box.x * perMm;
+	const x1 = (box.x + box.w) * perMm;
+	const y0 = box.y * perMm;
+	const y1 = (box.y + box.h) * perMm;
+	// A few pixels around the box too, and only what is on the drawing: an index off it would land in another row.
+	const AROUND = 3;
+	for (let y = Math.max(0, Math.floor(y0) - AROUND); y < Math.min(inverted.height, Math.ceil(y1) + AROUND); y++) {
+		for (let x = Math.max(0, Math.floor(x0) - AROUND); x < Math.min(inverted.width, Math.ceil(x1) + AROUND); x++) {
+			const i = y * inverted.width + x;
+			if (x + 0.5 < x0 || x + 0.5 > x1 || y + 0.5 < y0 || y + 0.5 > y1) {
+				// Not part of the picture: turning it white on black must change nothing here. A black
+				// box filled behind the picture did, as a line along edges that fall between pixels.
+				// Only where `perMm` is exact; half a pixel off, an edge pixel would be taken for this.
+				if (exact && a[i] !== b[i]) outside++;
+				continue;
+			}
+			// The outermost pixels of the picture are left out, as before.
+			if (x < Math.ceil(x0) + 1 || x >= Math.floor(x1) - 1 || y < Math.ceil(y0) + 1 || y >= Math.floor(y1) - 1) continue;
+			total++;
+			if (a[i] === WHITE) white++;
+			if ((a[i] !== WHITE && !ink(a[i])) || (b[i] !== WHITE && !ink(b[i]))) neither++;
+			else if ((a[i] === WHITE) === (b[i] === WHITE)) same++;
+		}
+	}
+	if (!total) return 'none of its box is on the drawing';
+	if (!white || white === total) return `one solid colour (${white} of ${total} px white)`;
+	if (neither) return `${neither} of ${total} px are neither white nor ink`;
+	if (outside) return `${outside} px changed outside the picture`;
+	return same ? `not the negative (${same} of ${total} px as in the plain picture)` : null;
+}
+
+/** Inked pixels of a drawing inside a box given in mm. */
+function inkIn(shot: InPage.Shot, perMm: number, box: { x: number; y: number; w: number; h: number }): number {
+	const p = pixels(shot);
+	let n = 0;
+	for (let y = Math.max(0, Math.ceil(box.y * perMm)); y < Math.min(shot.height, Math.floor((box.y + box.h) * perMm)); y++)
+		for (let x = Math.max(0, Math.ceil(box.x * perMm)); x < Math.min(shot.width, Math.floor((box.x + box.w) * perMm)); x++) if (p[y * shot.width + x] !== WHITE) n++;
+	return n;
 }
 
 /** Rounded down, so that only identical drawings read 100%. */
@@ -192,8 +256,45 @@ async function run(chrome: Chrome, url: string) {
 		await page.close();
 	}
 
-	console.log('\nDamaged files, which must not match');
 	const usable = names.filter((n) => exported.get(n)!.survived);
+
+	console.log('\nImages white on black, which must be the negative of the plain picture');
+	for (const name of usable) {
+		const { file, text, before, page } = exported.get(name)!;
+		const data = JSON.parse(text) as TemplateFile;
+		const images = data.elements.filter((el) => el.type === 'image' && el.invert);
+		if (!images.length) continue;
+		for (const el of images) delete el.invert;
+		const plain = await attempt(call(page, 'importOne', JSON.stringify(data), file));
+		if (plain instanceof Error || 'stuck' in plain) {
+			check(name, false, `the plain picture wasn't drawn${plain instanceof Error ? ` (${plain.message})` : ''}`);
+			continue;
+		}
+		const wrong: string[] = [];
+		for (const view of ['dots', 'smooth'] as const) {
+			const inverted = (before as InPage.Views)[view];
+			const perMm = (inverted.width / plain.dots.width) * DOTS_PER_MM;
+			images.forEach((el, i) => {
+				// The dots are 8 to the mm exactly; the smooth view's scale is only known from its rounded size.
+				const why = notNegative(inverted, plain[view], perMm, el, view === 'dots');
+				if (why) wrong.push(`${view}, image ${i + 1}: ${why}`);
+			});
+		}
+		check(name.padEnd(38), !wrong.length, wrong.join('; ') || `${images.length} of ${images.length} in dots and smooth`);
+	}
+
+	// The round trip can't see this one: a picture drawn as another one is drawn so on both sides.
+	console.log('\nPictures whose data is alike at both ends, which must not be drawn as each other');
+	if (usable.includes(LOOKALIKES)) {
+		const { text, before } = exported.get(LOOKALIKES)!;
+		const [narrow, wide] = (JSON.parse(text) as TemplateFile).elements;
+		const dots = (before as InPage.Views).dots;
+		const a = inkIn(dots, DOTS_PER_MM, narrow);
+		const b = inkIn(dots, DOTS_PER_MM, wide);
+		check(LOOKALIKES.padEnd(38), b > a * 2, `${a} and ${b} dots of ink, for a bar a fifth as wide as the other's`);
+	} else check(LOOKALIKES.padEnd(38), false, 'not drawn');
+
+	console.log('\nDamaged files, which must not match');
 	for (const n of names) if (!usable.includes(n)) console.log(`skip ${n}: its undamaged file doesn't match either`);
 
 	/** Import a damaged copy of a case's file; how much its drawing differs. */

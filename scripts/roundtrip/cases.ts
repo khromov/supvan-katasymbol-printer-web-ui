@@ -23,6 +23,7 @@ import {
 import { prepareAssets } from '../../src/lib/design/render';
 import { editor } from '../../src/lib/stores/editor.svelte';
 import type { LabelSpec } from '../../src/lib/printer/types';
+import { LOOKALIKES } from './losses';
 
 export interface Case {
 	name: string;
@@ -88,6 +89,11 @@ function picture(seed: number, type = 'image/png'): string {
 	ctx.fillRect(12 + seed, 92, 70, 10);
 	return c.toDataURL(type, 0.9);
 }
+
+/** An SVG of a black bar `width` wide (two digits) on a 100 x 100 picture; the rest of the file is the same for every width. */
+const bar = (width: number) =>
+	'data:image/svg+xml;base64,' +
+	btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="${width}" height="100" fill="#000"/><g stroke="none" stroke-linecap="round" stroke-linejoin="round"></g></svg>`);
 
 /** One of each element type, for the cases that treat them all alike. */
 async function oneOfEach(seed: number, boxes: Record<'text' | 'icon' | 'shape' | 'qr' | 'image' | 'table', Box>, patch: Partial<DesignElement> = {}) {
@@ -195,6 +201,27 @@ export const CASES: Case[] = [
 			await image(picture(15), [3.177, 40.219, 20.3, 15.225], { dither: false, threshold: 200 });
 			await image(picture(16, 'image/jpeg'), [26.377, 39.713, 20.7, 15.525], { invert: true });
 			await image(picture(17, 'image/jpeg'), [16.619, 57.377, 15.3, 20.4], { rotation: 90 });
+		}
+	},
+	{
+		// A bar 18 wide and one 90 wide, in files of the same length that end alike: only a few
+		// characters in the middle differ. The test checks that the second is drawn as itself.
+		name: LOOKALIKES,
+		async build() {
+			await start('5512');
+			await image(bar(18), [2.377, 2.619, 20, 20], { dither: false });
+			await image(bar(90), [26.133, 2.913, 20, 20], { dither: false });
+		}
+	},
+	{
+		// Between them every mix of dithering and "Colours print as black", each at another turn.
+		name: 'images, white on black',
+		async build() {
+			await start('5512');
+			await image(picture(18), [2.377, 2.619, 22.1, 16.575], { invert: true });
+			await image(picture(19), [27.133, 2.913, 15.975, 21.3], { invert: true, rotation: 90, dither: false });
+			await image(picture(20), [2.719, 27.377, 21.7, 16.275], { invert: true, rotation: 180, colorAsBlack: true });
+			await image(picture(21), [26.519, 27.133, 15.675, 20.9], { invert: true, rotation: 270, dither: false, colorAsBlack: true });
 		}
 	},
 	{

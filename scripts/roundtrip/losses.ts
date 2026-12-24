@@ -2,13 +2,19 @@
  * Ways an export or import could lose part of a design, applied to an exported file of the named
  * case. scripts/test-roundtrip.ts has to notice every one of them.
  */
-type Element = Record<string, unknown> & { type: string; x: number; y: number };
+type Element = Record<string, unknown> & { type: string; x: number; y: number; w: number; h: number };
 /** What an exported file with one template holds, as far as damaging it goes. */
 export interface TemplateFile {
 	label: Record<string, unknown>;
 	orientation?: string;
 	elements: Element[];
 }
+
+/**
+ * Name of the case with two pictures that are easily taken for each other: its first two elements
+ * are a narrow and a wide bar. Here because both the page (cases.ts) and the test need it.
+ */
+export const LOOKALIKES = 'two pictures alike at both ends';
 
 export interface Loss {
 	/** Case whose file is damaged. */
@@ -60,6 +66,12 @@ export const LOSSES: Loss[] = [
 	lose('images', 'image', 'dither'),
 	lose('images', 'image', 'colorAsBlack'),
 	lose('images', 'image', 'threshold', 128),
+	// All of these are inside the black box, so they only show when the picture does.
+	{ name: 'images, white on black', what: 'image: another picture', damage: (f) => void (f.elements[0].src = f.elements[2].src) },
+	lose('images, white on black', 'image', 'dither', false),
+	lose('images, white on black', 'image', 'colorAsBlack'),
+	lose('images, white on black', 'image', 'threshold', 200),
+	lose('images, white on black', 'image', 'rotation', 0),
 	// A box looks the same turned, so for shapes it takes a line.
 	lose('shapes', 'shape', 'rotation', 0),
 	...['text', 'icon', 'qr', 'image', 'table'].map((type) => lose('every type turned 90°', type, 'rotation', 0)),
