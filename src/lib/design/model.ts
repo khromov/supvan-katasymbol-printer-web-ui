@@ -268,16 +268,26 @@ const cloneCells = (cells: TableCell[][]) => cells.map((row) => row.map((cell) =
 
 /**
  * Change the number of rows/columns. Rows and columns are added or removed at the end, new ones
- * get the average size, and merges are cut back to the new grid.
+ * get the average size, and merges are cut back to the new grid. A new cell is aligned like the
+ * cell next to it (above it in a new row, left of it in a new column), so a table or a column
+ * that was aligned keeps that alignment as it grows.
  */
 export function resizeTableGrid(el: TableElement, rows: number, cols: number): Pick<TableElement, 'rowHeights' | 'colWidths' | 'cells'> {
 	const grow = (sizes: number[], n: number) => {
 		const avg = sizes.reduce((a, b) => a + b, 0) / (sizes.length || 1) || 1;
 		return Array.from({ length: n }, (_, i) => sizes[i] ?? avg);
 	};
+	const drawn = tableCells(el);
+	const lastRow = el.rowHeights.length - 1;
+	const lastCol = el.colWidths.length - 1;
+	const neighbourAlign = (r: number, c: number): TableCell['align'] => {
+		const nr = Math.min(r, lastRow);
+		const nc = Math.min(c, lastCol);
+		return drawn.find((t) => nr >= t.r && nr < t.r + t.rs && nc >= t.c && nc < t.c + t.cs)?.cell.align ?? 'left';
+	};
 	const cells = Array.from({ length: rows }, (_, r) =>
 		Array.from({ length: cols }, (_, c): TableCell => {
-			const cell = { ...(el.cells[r]?.[c] ?? { text: '', align: 'left' }) };
+			const cell = { ...(el.cells[r]?.[c] ?? { text: '', align: neighbourAlign(r, c) }) };
 			if (cell.rowSpan) cell.rowSpan = Math.min(cell.rowSpan, rows - r);
 			if (cell.colSpan) cell.colSpan = Math.min(cell.colSpan, cols - c);
 			return cell;

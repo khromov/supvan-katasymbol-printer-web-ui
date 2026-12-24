@@ -452,21 +452,25 @@
 			<button class="btn sm icon ghost" onclick={() => editor.undo()} disabled={!editor.canUndo} title="Undo (⌘Z)"><Icon svg={Undo2} size={15} /></button>
 			<button class="btn sm icon ghost" onclick={() => editor.redo()} disabled={!editor.canRedo} title="Redo (⇧⌘Z)"><Icon svg={Redo2} size={15} /></button>
 		</div>
-		<div class="segmented orient">
-			<button class:on={editor.orientation === 'portrait'} onclick={() => editor.setOrientation('portrait')} title="Edit the label upright (portrait)" aria-label="Portrait">
-				<Icon svg={RectangleVertical} size={15} />
-			</button>
-			<button class:on={editor.orientation === 'landscape'} onclick={() => editor.setOrientation('landscape')} title="Edit the label sideways (landscape)" aria-label="Landscape">
-				<Icon svg={RectangleHorizontal} size={15} />
-			</button>
-		</div>
-		<div class="segmented mode">
-			<button class:on={mode === 'dots'} onclick={() => setMode('dots')} title="Exactly the dots the printer will print">
-				<Icon svg={Grid3x3} size={14} /> Print dots
-			</button>
-			<button class:on={mode === 'smooth'} onclick={() => setMode('smooth')} title="Smooth preview">
-				<Icon svg={Sparkles} size={14} /> Smooth
-			</button>
+		<!-- How the label is shown: orientation and preview mode, as one control in the middle. -->
+		<div class="view">
+			<div class="segmented orient">
+				<button class:on={editor.orientation === 'portrait'} onclick={() => editor.setOrientation('portrait')} title="Edit the label upright (portrait)" aria-label="Portrait">
+					<Icon svg={RectangleVertical} size={15} />
+				</button>
+				<button class:on={editor.orientation === 'landscape'} onclick={() => editor.setOrientation('landscape')} title="Edit the label sideways (landscape)" aria-label="Landscape">
+					<Icon svg={RectangleHorizontal} size={15} />
+				</button>
+			</div>
+			<span class="sep"></span>
+			<div class="segmented mode">
+				<button class:on={mode === 'dots'} onclick={() => setMode('dots')} title="Exactly the dots the printer will print">
+					<Icon svg={Grid3x3} size={14} /> Print dots
+				</button>
+				<button class:on={mode === 'smooth'} onclick={() => setMode('smooth')} title="Smooth preview">
+					<Icon svg={Sparkles} size={14} /> Smooth
+				</button>
+			</div>
 		</div>
 		<div class="row">
 			<button class="btn sm icon ghost zoom-out" onclick={() => zoomBy(1 / 1.25)} title="Zoom out"><Icon svg={Minus} size={15} /></button>
@@ -617,8 +621,9 @@
 		left: 12px;
 		right: 12px;
 		bottom: 12px;
-		display: flex;
-		justify-content: space-between;
+		/* Equal side columns keep the middle control in the centre of the stage. */
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
 		gap: 8px;
 		pointer-events: none;
@@ -632,9 +637,31 @@
 		padding: 3px;
 	}
 
-	.mode,
-	.orient {
+	.toolbar > :first-child {
+		justify-self: start;
+	}
+
+	.toolbar > :last-child {
+		justify-self: end;
+	}
+
+	.view {
+		display: flex;
+		align-items: center;
+		gap: 3px;
+	}
+
+	.view .segmented {
+		padding: 0;
 		border: 0;
+		background: transparent;
+	}
+
+	.sep {
+		align-self: stretch;
+		width: 1px;
+		margin: 5px 2px;
+		background: var(--line);
 	}
 
 	.orient button {
