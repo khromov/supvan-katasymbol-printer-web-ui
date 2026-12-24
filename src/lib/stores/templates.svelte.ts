@@ -3,8 +3,10 @@ import type { LabelSpec } from '../printer/types';
 import { editor, nativeOrientation, type LabelDesign } from './editor.svelte';
 
 const STORAGE_KEY = 'katasymbol-web:templates';
-/** Marks an exported template file. */
+/** Marks an exported file holding one template. */
 const FILE_KIND = 'katasymbol-web-template';
+/** Marks an exported file holding all templates, as a `templates` array. */
+const BUNDLE_KIND = 'katasymbol-web-templates';
 const FILE_VERSION = 1;
 
 export interface Template extends LabelDesign {
@@ -49,12 +51,30 @@ function load(): Template[] {
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** `base`, or `base (2)`, `base (3)`... when a template in `list` already has that name. */
+function freeName(base: string, list: Template[]): string {
+	let name = base;
+	for (let i = 2; list.some((t) => sameName(t.name, name)); i++) name = `${base} (${i})`;
+	return name;
+}
+
+function download(data: unknown, filename: string) {
+	const blob = new Blob([JSON.stringify(data, null, '\t')], { type: 'application/json' });
+	const a = document.createElement('a');
+	a.href = URL.createObjectURL(blob);
+	a.download = filename;
+	a.click();
+	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /** Named label designs kept in this browser, plus export to / import from .json files. */
 class TemplatesStore {
 	list = $state<Template[]>(load());
 	/** The templates dialog is showing. */
 	open = $state(false);
 	error = $state<string | null>(null);
+	/** What the last import added, shown in the dialog. */
+	notice = $state<string | null>(null);
 
 	/** Newest first. */
 	get sorted(): Template[] {
@@ -66,6 +86,7 @@ class TemplatesStore {
 	}
 
 	private write(next: Template[]): boolean {
+		this.notice = null;
 		try {
 			localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
 		} catch {
@@ -112,19 +133,24 @@ class TemplatesStore {
 	/** Download a design as a .json file. */
 	exportFile(design: LabelDesign, name: string) {
 		const data = { kind: FILE_KIND, version: FILE_VERSION, name, savedAt: Date.now(), ...design };
-		const blob = new Blob([JSON.stringify(data, null, '\t')], { type: 'application/json' });
-		const a = document.createElement('a');
-		a.href = URL.createObjectURL(blob);
-		a.download = `${name.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'label'}.katasymbol.json`;
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+		download(data, `${name.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'label'}.katasymbol.json`);
+	}
+
+	/** Download every template in one .json file, for a backup or to move them to another browser. */
+	exportAll() {
+		const list = this.sorted.map(({ name, savedAt, label, orientation, elements }) => ({ name, savedAt, label, orientation, elements }));
+		const d = new Date();
+		const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+		download({ kind: BUNDLE_KIND, version: FILE_VERSION, savedAt: Date.now(), templates: list }, `templates-${day}.katasymbol.json`);
 	}
 
 	/**
-	 * Read an exported file, add it to the templates (with a new name if the name is taken) and
-	 * open it. It still opens when storage is full; only keeping it fails.
+	 * Read an exported file. One template is added (with a new name if the name is taken) and
+	 * opened; it still opens when storage is full, only keeping it fails. A file with all templates
+	 * is added to the list without touching the label being edited.
 	 */
 	async importFile(file: File): Promise<void> {
+		this.notice = null;
 		let data: Record<string, unknown>;
 		try {
 			data = JSON.parse(await file.text());
@@ -132,19 +158,43 @@ class TemplatesStore {
 			this.error = `${file.name} isn't a template file.`;
 			return;
 		}
+		if (data?.kind === BUNDLE_KIND) return this.importAll(data, file.name);
 		const design = data?.kind === FILE_KIND ? parseDesign(data) : null;
 		if (!design) {
 			this.error = `${file.name} isn't a template file from this app.`;
 			return;
 		}
 		const base = (typeof data.name === 'string' && data.name.trim()) || file.name.replace(/(\.katasymbol)?\.json$/i, '');
-		let name = base;
-		for (let i = 2; this.byName(name); i++) name = `${base} (${i})`;
-		const t: Template = { ...design, id: newId(), name, savedAt: Date.now() };
+		const t: Template = { ...design, id: newId(), name: freeName(base, this.list), savedAt: Date.now() };
 		const kept = this.write([...this.list, t]);
 		editor.loadDesign(JSON.parse(JSON.stringify(design)));
 		// Keep the dialog up to show why it wasn't kept.
 		if (kept) this.open = false;
+	}
+
+	/**
+	 * Add every template of an "all templates" file, keeping the ones already here: a taken name
+	 * gets a number. Entries this app can't open are skipped and counted.
+	 */
+	private importAll(data: Record<string, unknown>, fileName: string) {
+		const items: unknown[] = Array.isArray(data.templates) ? data.templates : [];
+		const next = [...this.list];
+		let added = 0;
+		for (const item of items) {
+			const design = parseDesign(item);
+			if (!design) continue;
+			const { name, savedAt } = item as { name?: unknown; savedAt?: unknown };
+			const base = (typeof name === 'string' && name.trim()) || 'Template';
+			next.push({ ...design, id: newId(), name: freeName(base, next), savedAt: isNum(savedAt) ? savedAt : Date.now() });
+			added++;
+		}
+		if (!added) {
+			this.error = `${fileName} has no templates this app can open.`;
+			return;
+		}
+		if (!this.write(next)) return;
+		const skipped = items.length - added;
+		this.notice = `Added ${added} ${added === 1 ? 'template' : 'templates'} from ${fileName}.${skipped ? ` ${skipped} couldn't be read.` : ''}`;
 	}
 }
 

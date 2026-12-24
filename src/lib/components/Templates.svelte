@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { CircleAlert, Download, FolderOpen, Pencil, Save, Trash2, Upload, X } from 'lucide-static';
+	import { CircleAlert, CircleCheck, Download, FolderOpen, Pencil, Save, Trash2, Upload, X } from 'lucide-static';
 	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
@@ -15,6 +15,7 @@
 
 	onMount(() => {
 		templates.error = null;
+		templates.notice = null;
 		nameInput.focus();
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === 'Escape' && !renaming) templates.open = false;
@@ -74,13 +75,24 @@
 
 		<form class="save" onsubmit={(e) => (e.preventDefault(), save())}>
 			<input class="input" bind:this={nameInput} bind:value={name} placeholder="Name this design, e.g. Shelf label" maxlength="80" aria-label="Template name" />
-			<button class="btn primary" type="submit" disabled={!name.trim() || !editor.elements.length} title={editor.elements.length ? 'Save the current design' : 'The label is empty'}>
+			<button class="btn primary" type="submit" disabled={!name.trim()} title="Save the current design">
 				<Icon svg={Save} size={15} /> {taken ? 'Replace' : 'Save'}
+			</button>
+			<button
+				class="btn"
+				type="button"
+				onclick={() => templates.exportFile(editor.design, name.trim())}
+				disabled={!name.trim()}
+				title={name.trim() ? 'Download the current design as a file with this name' : 'Name the design first'}
+			>
+				<Icon svg={Download} size={15} /> Export
 			</button>
 		</form>
 
 		{#if templates.error}
 			<div class="error" role="alert"><Icon svg={CircleAlert} size={15} /> {templates.error}</div>
+		{:else if templates.notice}
+			<div class="notice" role="status"><Icon svg={CircleCheck} size={15} /> {templates.notice}</div>
 		{/if}
 
 		{#if templates.list.length}
@@ -110,7 +122,7 @@
 						{/if}
 						<div class="actions">
 							<button class="btn sm icon ghost" onclick={() => templates.apply(t.id)} title="Open"><Icon svg={FolderOpen} size={15} /></button>
-							<button class="btn sm icon ghost" onclick={() => overwrite(t)} disabled={!editor.elements.length} title="Save the current design over this one"><Icon svg={Save} size={15} /></button>
+							<button class="btn sm icon ghost" onclick={() => overwrite(t)} title="Save the current design over this one"><Icon svg={Save} size={15} /></button>
 							<button class="btn sm icon ghost" onclick={() => startRename(t)} title="Rename"><Icon svg={Pencil} size={15} /></button>
 							<button class="btn sm icon ghost" onclick={() => templates.exportFile(t, t.name)} title="Export to a file"><Icon svg={Download} size={15} /></button>
 							<button class="btn sm icon ghost danger" onclick={() => remove(t)} title="Delete"><Icon svg={Trash2} size={15} /></button>
@@ -123,9 +135,9 @@
 		{/if}
 
 		<div class="files">
-			<button class="btn sm" onclick={() => fileInput.click()} title="Open a template file exported from this app"><Icon svg={Upload} size={14} /> Import file…</button>
-			<button class="btn sm" onclick={() => templates.exportFile(editor.design, name || 'label')} disabled={!editor.elements.length} title="Save the current design to a file">
-				<Icon svg={Download} size={14} /> Export current design
+			<button class="btn sm" onclick={() => fileInput.click()} title="Open a file exported from this app: one template, or all templates"><Icon svg={Upload} size={14} /> Import file…</button>
+			<button class="btn sm" onclick={() => templates.exportAll()} disabled={!templates.list.length} title={templates.list.length ? 'Download every template in one file' : 'No templates to export yet'}>
+				<Icon svg={Download} size={14} /> Export all templates
 			</button>
 		</div>
 		<input type="file" accept=".json,application/json" bind:this={fileInput} onchange={onFile} hidden />
@@ -175,15 +187,18 @@
 
 	.save {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 	}
 
+	/* On narrow screens the buttons drop below the name instead of squeezing it. */
 	.save .input {
-		flex: 1;
+		flex: 1 1 180px;
 		min-width: 0;
 	}
 
-	.error {
+	.error,
+	.notice {
 		display: flex;
 		gap: 8px;
 		align-items: flex-start;
@@ -193,6 +208,11 @@
 		color: var(--err);
 		font-size: 13px;
 		line-height: 1.4;
+	}
+
+	.notice {
+		background: var(--ok-soft);
+		color: var(--ok);
 	}
 
 	.list {
