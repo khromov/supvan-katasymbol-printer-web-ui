@@ -320,10 +320,9 @@ function processImage(el: ImageElement, img: HTMLImageElement, wPx: number, hPx:
 					if (x + 1 < c.width) gray[i + c.width + 1] += err / 16;
 				}
 			}
-			const black = on !== invert;
-			const v = black ? 0 : 255;
-			d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = v;
-			d.data[i * 4 + 3] = black ? 255 : 0;
+			// Only the dark dots are drawn: in white when inverted, on the black box drawElement fills.
+			d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = invert ? 255 : 0;
+			d.data[i * 4 + 3] = on ? 255 : 0;
 		}
 	}
 	cx.clearRect(0, 0, c.width, c.height);

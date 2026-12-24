@@ -198,6 +198,17 @@ export const CASES: Case[] = [
 		}
 	},
 	{
+		// Between them every mix of dithering and "Colours print as black", each at another turn.
+		name: 'images, white on black',
+		async build() {
+			await start('5512');
+			await image(picture(18), [2.377, 2.619, 22.1, 16.575], { invert: true });
+			await image(picture(19), [27.133, 2.913, 15.975, 21.3], { invert: true, rotation: 90, dither: false });
+			await image(picture(20), [2.719, 27.377, 21.7, 16.275], { invert: true, rotation: 180, colorAsBlack: true });
+			await image(picture(21), [26.519, 27.133, 15.675, 20.9], { invert: true, rotation: 270, dither: false, colorAsBlack: true });
+		}
+	},
+	{
 		// Copied with Cmd/Ctrl+D: two elements with the same image data, which no other case has.
 		name: 'image and its duplicate',
 		async build() {

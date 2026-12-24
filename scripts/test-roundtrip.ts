@@ -13,6 +13,9 @@
 // one dot, a setting lost) and every damaged file has to be noticed: drawn differently, or refused
 // by the import when the damage took away something a design must have.
 //
+// Comparing a drawing with itself can't tell that both are wrong the same way. Images drawn white on
+// black used to come out as solid black boxes, so those are also compared with the plain picture.
+//
 //   npx tsx scripts/test-roundtrip.ts                run the test (needs Google Chrome, or CHROME_PATH)
 //   npx tsx scripts/test-roundtrip.ts --out <dir>    also write every drawing there as PNG
 import fs from 'node:fs';
@@ -70,6 +73,32 @@ function compare(a: InPage.Shot, b: InPage.Shot): Diff {
 		if (pa[i] !== WHITE || pb[i] !== WHITE) ink++;
 	}
 	return { differ, total, match: 100 - (differ / total) * 100, ofInk: ink ? (differ / ink) * 100 : 0, size: null };
+}
+
+/** The editor's labels print at 8 dots per mm. */
+const DOTS_PER_MM = 8;
+
+/**
+ * Compare an image drawn white on black with the same image drawn plain, inside its box: every pixel
+ * has to be white in one and inked in the other. Leaves out the box's outermost pixels, which it may
+ * cover only in part. Returns what is wrong, or null.
+ */
+function notNegative(inverted: InPage.Shot, plain: InPage.Shot, perMm: number, box: { x: number; y: number; w: number; h: number }): string | null {
+	const a = pixels(inverted);
+	const b = pixels(plain);
+	let total = 0;
+	let white = 0;
+	let same = 0;
+	for (let y = Math.ceil(box.y * perMm) + 1; y < Math.floor((box.y + box.h) * perMm) - 1; y++) {
+		for (let x = Math.ceil(box.x * perMm) + 1; x < Math.floor((box.x + box.w) * perMm) - 1; x++) {
+			const i = y * inverted.width + x;
+			total++;
+			if (a[i] === WHITE) white++;
+			if ((a[i] === WHITE) === (b[i] === WHITE)) same++;
+		}
+	}
+	if (!white || white === total) return `one solid colour (${white} of ${total} px white)`;
+	return same ? `not the negative (${same} of ${total} px as in the plain picture)` : null;
 }
 
 /** Rounded down, so that only identical drawings read 100%. */
@@ -192,8 +221,33 @@ async function run(chrome: Chrome, url: string) {
 		await page.close();
 	}
 
-	console.log('\nDamaged files, which must not match');
 	const usable = names.filter((n) => exported.get(n)!.survived);
+
+	console.log('\nImages white on black, which must be the negative of the plain picture');
+	for (const name of usable) {
+		const { file, text, before, page } = exported.get(name)!;
+		const data = JSON.parse(text) as TemplateFile;
+		const images = data.elements.filter((el) => el.type === 'image' && el.invert);
+		if (!images.length) continue;
+		for (const el of images) delete el.invert;
+		const plain = await attempt(call(page, 'importOne', JSON.stringify(data), file));
+		if (plain instanceof Error || 'stuck' in plain) {
+			check(name, false, `the plain picture wasn't drawn${plain instanceof Error ? ` (${plain.message})` : ''}`);
+			continue;
+		}
+		const wrong: string[] = [];
+		for (const view of ['dots', 'smooth'] as const) {
+			const inverted = (before as InPage.Views)[view];
+			const perMm = (inverted.width / plain.dots.width) * DOTS_PER_MM;
+			images.forEach((el, i) => {
+				const why = notNegative(inverted, plain[view], perMm, el);
+				if (why) wrong.push(`${view}, image ${i + 1}: ${why}`);
+			});
+		}
+		check(name.padEnd(38), !wrong.length, wrong.join('; ') || `${images.length} of ${images.length} in dots and smooth`);
+	}
+
+	console.log('\nDamaged files, which must not match');
 	for (const n of names) if (!usable.includes(n)) console.log(`skip ${n}: its undamaged file doesn't match either`);
 
 	/** Import a damaged copy of a case's file; how much its drawing differs. */
