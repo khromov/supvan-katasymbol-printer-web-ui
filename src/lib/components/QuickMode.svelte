@@ -8,7 +8,7 @@
 	import LabelPicker from './LabelPicker.svelte';
 	import ConnectHelp from './ConnectHelp.svelte';
 	import { printer } from '../stores/printer.svelte';
-	import { editor } from '../stores/editor.svelte';
+	import { editor, nativeOrientation } from '../stores/editor.svelte';
 	import { mode } from '../stores/mode.svelte';
 	import { quick, saveQuick } from '../stores/quick.svelte';
 	import { autoLengthMin, autoQuickLength, buildQuickDesign, gridLines, GRID_SIZES, quickIconPlacement, quickRotated, type QuickLabel } from '../design/quick';
@@ -154,11 +154,10 @@
 
 	/** Continue editing this label in the full studio (at its auto length, if that is on). */
 	function openInStudio() {
-		editor.checkpoint();
-		editor.label = $state.snapshot(label) as LabelSpec;
-		editor.elements = $state.snapshot(elements) as DesignElement[];
-		editor.selectedId = null;
-		editor.persist();
+		const l = $state.snapshot(label) as LabelSpec;
+		// Quick mode lays the label out as it comes, so the studio opens it that way too, even if
+		// this label was last edited there in the other orientation.
+		editor.loadDesign({ label: l, orientation: nativeOrientation(l), elements: $state.snapshot(elements) as DesignElement[] });
 		mode.choose('studio');
 	}
 

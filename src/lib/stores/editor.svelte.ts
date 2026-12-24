@@ -1,7 +1,47 @@
-import { newId, type DesignElement } from '../design/model';
-import type { LabelSpec } from '../printer/types';
+import { newId, type DesignElement, type ElementGeometry } from '../design/model';
+import type { Family, LabelSpec } from '../printer/types';
+import { printer } from './printer.svelte';
 
 const STORAGE_KEY = 'katasymbol-web:v1';
+
+export type Orientation = 'portrait' | 'landscape';
+
+/** A complete label design: what templates save and load. */
+export interface LabelDesign {
+	label: LabelSpec;
+	/**
+	 * The printer family the label belongs to: a label only exists in its own family's catalog.
+	 * Absent in templates saved before it was recorded.
+	 */
+	family?: Family;
+	orientation: Orientation;
+	elements: DesignElement[];
+}
+
+/** How a label comes in its own frame (lengthMm x widthMm); square counts as landscape. */
+export const nativeOrientation = (label: LabelSpec): Orientation => (label.lengthMm >= label.widthMm ? 'landscape' : 'portrait');
+
+/** The orientation in which `label` is edited turned, or not turned. */
+const orientationWhen = (label: LabelSpec, turned: boolean): Orientation => {
+	const native = nativeOrientation(label);
+	return turned ? (native === 'landscape' ? 'portrait' : 'landscape') : native;
+};
+
+/**
+ * The label turned a quarter turn, as the editor shows it in the other orientation. The editor's
+ * top-left is the label's top-right: the printed bitmap is the view turned 90 degrees clockwise.
+ * Paper direction flips too, so the design axis across the print head stays right.
+ */
+export function turnedLabel(label: LabelSpec): LabelSpec {
+	const p = label.padding;
+	return {
+		...label,
+		lengthMm: label.widthMm,
+		widthMm: label.lengthMm,
+		paperDirection: label.paperDirection === 0 ? 1 : 0,
+		padding: { left: p.top, top: p.right, right: p.bottom, bottom: p.left }
+	};
+}
 
 interface Saved {
 	label: LabelSpec;
@@ -11,6 +51,8 @@ interface Saved {
 	copies: number;
 	offsetX?: number;
 	offsetY?: number;
+	/** Orientation chosen per label id; labels without an entry are edited as they come. */
+	orientations?: Record<string, Orientation>;
 }
 
 /** T53116, a common 40 x 30 mm T50 label, until the printer reports what is loaded. */
@@ -56,6 +98,12 @@ class EditorStore {
 	focusRequest = $state(0);
 	/** When set, the next icon picked replaces this icon element instead of adding one. */
 	iconReplaceTarget = $state<string | null>(null);
+	/** Orientation chosen per label id (see `orientation`). */
+	orientations = $state<Record<string, Orientation>>({});
+	/** Cell being edited in the selected table, as grid row/column. */
+	tableCell = $state<{ id: string; r: number; c: number } | null>(null);
+	/** Bumped when the selected table cell's text field should grab focus. */
+	cellFocusRequest = $state(0);
 
 	/** Layer copied with Ctrl/Cmd+C, kept in memory for pasting. */
 	private clipboard: DesignElement | null = null;
@@ -75,10 +123,78 @@ class EditorStore {
 		if (s.copies) this.copies = s.copies;
 		if (typeof s.offsetX === 'number') this.offsetX = s.offsetX;
 		if (typeof s.offsetY === 'number') this.offsetY = s.offsetY;
+		if (s.orientations && typeof s.orientations === 'object') this.orientations = s.orientations;
 	}
 
 	get selected(): DesignElement | undefined {
 		return this.elements.find((e) => e.id === this.selectedId);
+	}
+
+	/** Orientation the label is edited in. */
+	get orientation(): Orientation {
+		return this.orientations[this.label.id] ?? nativeOrientation(this.label);
+	}
+
+	/** The editor shows the label turned a quarter turn; the bitmap is turned back for printing. */
+	get turned(): boolean {
+		return this.isTurned(this.label);
+	}
+
+	/** The label in editor coordinates: what all element geometry is relative to. */
+	get view(): LabelSpec {
+		return this.viewOf(this.label);
+	}
+
+	private isTurned(label: LabelSpec, orientations = this.orientations) {
+		const o = orientations[label.id];
+		return !!o && o !== nativeOrientation(label);
+	}
+
+	private viewOf(label: LabelSpec, orientations = this.orientations): LabelSpec {
+		return this.isTurned(label, orientations) ? turnedLabel(label) : label;
+	}
+
+	/** The current design, detached from the store. */
+	get design(): LabelDesign {
+		return {
+			label: $state.snapshot(this.label) as LabelSpec,
+			family: printer.family,
+			orientation: this.orientation,
+			elements: $state.snapshot(this.elements) as DesignElement[]
+		};
+	}
+
+	/**
+	 * Replace the design with a saved one (undoable). A template for another label pins that label,
+	 * so it opens as saved instead of being refitted to the label in the printer.
+	 */
+	loadDesign(d: LabelDesign) {
+		this.checkpoint();
+		// Design for the family the label is from. Under another family the label isn't in the
+		// catalog, and the label picker would swap it for one that is (rescaling the design) the
+		// next time the page loads.
+		if (d.family) printer.setPreferredFamily(d.family);
+		if (d.label.id !== this.label.id) this.labelAuto = false;
+		this.label = clone(d.label);
+		this.orientations = { ...this.orientations, [d.label.id]: d.orientation };
+		this.elements = clone(d.elements);
+		this.selectedId = null;
+		this.tableCell = null;
+		this.persist();
+	}
+
+	/**
+	 * Edit the label in portrait or landscape. The first time, the design is scaled to fit the
+	 * turned label and centered, like switching labels; switching back restores it (see
+	 * `turnElements`). The choice is remembered for this label.
+	 */
+	setOrientation(o: Orientation) {
+		if (o === this.orientation) return;
+		this.checkpoint();
+		const old = this.view;
+		this.orientations = { ...this.orientations, [this.label.id]: o };
+		this.turnElements(old, this.view);
+		this.persist();
 	}
 
 	persist() {
@@ -91,7 +207,8 @@ class EditorStore {
 				density: this.density,
 				copies: this.copies,
 				offsetX: this.offsetX,
-				offsetY: this.offsetY
+				offsetY: this.offsetY,
+				orientations: $state.snapshot(this.orientations)
 			};
 			try {
 				localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -101,9 +218,19 @@ class EditorStore {
 		}, 300);
 	}
 
+	private snapshot() {
+		return JSON.stringify({
+			elements: $state.snapshot(this.elements),
+			label: $state.snapshot(this.label),
+			orientations: $state.snapshot(this.orientations),
+			labelAuto: this.labelAuto,
+			family: printer.preferredFamily
+		});
+	}
+
 	/** Record the current state before a change, for undo. */
 	checkpoint() {
-		this.past.push(JSON.stringify({ elements: $state.snapshot(this.elements), label: $state.snapshot(this.label) }));
+		this.past.push(this.snapshot());
 		if (this.past.length > 100) this.past.shift();
 		this.future = [];
 		this.canUndo = true;
@@ -112,8 +239,15 @@ class EditorStore {
 
 	private restore(raw: string) {
 		const s = JSON.parse(raw);
+		// Following the printer's label, and the printer family, go with the label: a step that
+		// changes the label (opening a template, picking another one) also brings those back.
+		if (s.label.id !== this.label.id) {
+			if (typeof s.labelAuto === 'boolean') this.labelAuto = s.labelAuto;
+			if (s.family) printer.setPreferredFamily(s.family);
+		}
 		this.elements = s.elements;
 		this.label = s.label;
+		if (s.orientations) this.orientations = s.orientations;
 		if (this.selectedId && !this.elements.some((e) => e.id === this.selectedId)) this.selectedId = null;
 		this.persist();
 	}
@@ -121,7 +255,7 @@ class EditorStore {
 	undo() {
 		const prev = this.past.pop();
 		if (!prev) return;
-		this.future.push(JSON.stringify({ elements: $state.snapshot(this.elements), label: $state.snapshot(this.label) }));
+		this.future.push(this.snapshot());
 		this.restore(prev);
 		this.canUndo = this.past.length > 0;
 		this.canRedo = true;
@@ -130,7 +264,7 @@ class EditorStore {
 	redo() {
 		const next = this.future.pop();
 		if (!next) return;
-		this.past.push(JSON.stringify({ elements: $state.snapshot(this.elements), label: $state.snapshot(this.label) }));
+		this.past.push(this.snapshot());
 		this.restore(next);
 		this.canRedo = this.future.length > 0;
 		this.canUndo = true;
@@ -163,8 +297,8 @@ class EditorStore {
 	/** A copy of `el` with a fresh id, nudged down-right but kept on the label. */
 	private offsetCopy(el: DesignElement): DesignElement {
 		const copy = { ...clone(el), id: newId() };
-		copy.x = Math.min(copy.x + 2, this.label.lengthMm - copy.w);
-		copy.y = Math.min(copy.y + 2, this.label.widthMm - copy.h);
+		copy.x = Math.min(copy.x + 2, this.view.lengthMm - copy.w);
+		copy.y = Math.min(copy.y + 2, this.view.widthMm - copy.h);
 		return copy;
 	}
 
@@ -210,11 +344,14 @@ class EditorStore {
 	 * elements keep their size and stay centered.
 	 */
 	resizeLabel(label: LabelSpec) {
-		const old = this.label;
-		if (old.lengthMm === label.lengthMm && old.widthMm === label.widthMm) return;
+		if (this.label.lengthMm === label.lengthMm && this.label.widthMm === label.widthMm) return;
+		const old = this.view;
+		const turned = this.turned;
+		const next = turned ? turnedLabel(label) : label;
 		this.checkpoint();
-		const dx = (label.lengthMm - old.lengthMm) / 2;
-		const dy = (label.widthMm - old.widthMm) / 2;
+		this.keepTurned(label, turned);
+		const dx = (next.lengthMm - old.lengthMm) / 2;
+		const dy = (next.widthMm - old.widthMm) / 2;
 		for (const el of this.elements) {
 			el.x += dx;
 			el.y += dy;
@@ -226,29 +363,146 @@ class EditorStore {
 	/** Switch label, scaling the layout uniformly so it keeps its composition. */
 	setLabel(label: LabelSpec, auto = this.labelAuto) {
 		const old = this.label;
-		this.labelAuto = auto;
 		if (old.id === label.id && old.lengthMm === label.lengthMm && old.widthMm === label.widthMm) {
+			this.labelAuto = auto;
 			this.label = label;
 			this.persist();
 			return;
 		}
+		// Before labelAuto changes, so undo brings it back along with the label.
 		this.checkpoint();
-		const s = Math.min(label.lengthMm / old.lengthMm, label.widthMm / old.widthMm);
-		const dx = (label.lengthMm - old.lengthMm * s) / 2;
-		const dy = (label.widthMm - old.widthMm * s) / 2;
-		if (Number.isFinite(s) && s > 0 && (Math.abs(s - 1) > 1e-6 || dx || dy)) {
-			for (const el of this.elements) {
-				el.x = el.x * s + dx;
-				el.y = el.y * s + dy;
-				el.w *= s;
-				el.h *= s;
-				if (el.type === 'text' && !el.fit) el.size = Math.max(4, Math.round(el.size * s * 2) / 2);
-				if (el.type === 'shape') el.thickness = Math.max(0.2, el.thickness * s);
-			}
+		this.labelAuto = auto;
+		const from = this.viewOf(old);
+		if (label.id === old.id) {
+			// The same label at another size, e.g. a roll back at its catalog length.
+			this.keepTurned(label, this.turned);
+		} else if (this.elements.length || this.orientations[old.id]) {
+			// Another label: keep editing the design the way it is laid out, instead of showing the
+			// new label however it was last shown, which would rescale the design to a differently
+			// shaped frame. An empty label that was never turned has nothing to keep and opens as
+			// it comes.
+			this.orientations = { ...this.orientations, [label.id]: this.carriedOrientation(old, label) };
 		}
+		this.fitElements(from, this.viewOf(label));
 		this.label = label;
 		this.persist();
 	}
+
+	/**
+	 * Keep `label`, the current label at a new size, turned or not as it is now. The stored
+	 * orientation says portrait or landscape, and which of the two is the label's own flips when
+	 * its length crosses its width; without this a shortened roll would suddenly count as turned
+	 * and print sideways.
+	 */
+	private keepTurned(label: LabelSpec, turned: boolean) {
+		if (turned || this.orientations[label.id]) this.orientations = { ...this.orientations, [label.id]: orientationWhen(label, turned) };
+	}
+
+	/** The orientation for `next` that continues the one `old` (the current label) is edited in. */
+	private carriedOrientation(old: LabelSpec, next: LabelSpec): Orientation {
+		const square = (l: LabelSpec) => l.lengthMm === l.widthMm;
+		// Same shape on screen: portrait stays portrait.
+		if (!square(old) && !square(next)) return this.orientation;
+		// A square label looks the same both ways, so keep whether the design is printed turned.
+		return orientationWhen(next, this.turned);
+	}
+
+	/** Scale the layout uniformly from one editor frame to another, keeping its composition. */
+	private fitElements(old: LabelSpec, next: LabelSpec) {
+		const s = Math.min(next.lengthMm / old.lengthMm, next.widthMm / old.widthMm);
+		const dx = (next.lengthMm - old.lengthMm * s) / 2;
+		const dy = (next.widthMm - old.widthMm * s) / 2;
+		if (!Number.isFinite(s) || s <= 0 || (Math.abs(s - 1) <= 1e-6 && !dx && !dy)) return;
+		for (const el of this.elements) scaleElement(el, s, dx, dy);
+	}
+
+	/**
+	 * Lay the design out in the label's other orientation. Scaling it to fit on every switch would
+	 * shrink it each time (both directions scale down), so each element records where it was:
+	 * one that hasn't been moved or resized since the last switch goes back there exactly, and
+	 * switching back and forth loses nothing. The rest (a first switch, new and changed elements)
+	 * are scaled by the same factor as the restored ones, so the design stays in proportion, or
+	 * to fit the turned label when nothing is restored.
+	 */
+	private turnElements(old: LabelSpec, next: LabelSpec) {
+		const from: [number, number] = [old.lengthMm, old.widthMm];
+		const to: [number, number] = [next.lengthMm, next.widthMm];
+		const before = this.elements.map(geometryOf);
+		const restore = this.elements.map((el, i) => {
+			const t = el.turn;
+			const usable =
+				t && Array.isArray(t.view) && t.view[0] === from[0] && t.view[1] === from[1] && isGeometryLike(t.at, before[i]) && isGeometryLike(t.back, before[i]);
+			return usable && sameGeometry(t.at, before[i]) ? t.back : null;
+		});
+		// The restored elements' own scale; the middle one, in case some were shrunk to stay on the label.
+		const ratios = restore.flatMap((g, i) => (g && before[i].w > 0 && g.w > 0 ? [g.w / before[i].w] : [])).sort((a, b) => a - b);
+		let s = ratios.length ? ratios[ratios.length >> 1] : Math.min(to[0] / from[0], to[1] / from[1]);
+		if (!Number.isFinite(s) || s <= 0) s = 1;
+		this.elements.forEach((el, i) => {
+			const back = restore[i];
+			if (back) {
+				setGeometry(el, back);
+			} else {
+				// About the label's centre, like fitElements.
+				scaleElement(el, s, (to[0] - from[0] * s) / 2, (to[1] - from[1] * s) / 2);
+				if (isOnLabel(before[i], from)) keepOnLabel(el, to);
+			}
+			el.turn = { view: to, at: geometryOf(el), back: before[i] };
+		});
+	}
+}
+
+/** Scale an element by `s` about the origin and move it by (dx, dy). */
+function scaleElement(el: DesignElement, s: number, dx: number, dy: number) {
+	el.x = el.x * s + dx;
+	el.y = el.y * s + dy;
+	el.w *= s;
+	el.h *= s;
+	if (el.type === 'text' && !el.fit) el.size = Math.max(4, Math.round(el.size * s * 2) / 2);
+	if (el.type === 'shape') el.thickness = Math.max(0.2, el.thickness * s);
+	if (el.type === 'table') {
+		el.size = Math.max(3, Math.round(el.size * s * 2) / 2);
+		el.borderWidth = Math.max(0.15, el.borderWidth * s);
+		el.padding *= s;
+	}
+}
+
+const GEOMETRY_KEYS = ['x', 'y', 'w', 'h', 'size', 'thickness', 'borderWidth', 'padding'] as const;
+
+/** Everything `scaleElement` changes. */
+function geometryOf(el: DesignElement): ElementGeometry {
+	const g: ElementGeometry = { x: el.x, y: el.y, w: el.w, h: el.h };
+	if (el.type === 'text' || el.type === 'table') g.size = el.size;
+	if (el.type === 'shape') g.thickness = el.thickness;
+	if (el.type === 'table') {
+		g.borderWidth = el.borderWidth;
+		g.padding = el.padding;
+	}
+	return g;
+}
+
+function setGeometry(el: DesignElement, g: ElementGeometry) {
+	const target = el as unknown as Record<string, number>;
+	for (const k of GEOMETRY_KEYS) if (g[k] !== undefined) target[k] = g[k];
+}
+
+/** `g` (possibly read from a file) has finite numbers for exactly the fields `like` has. */
+function isGeometryLike(g: unknown, like: ElementGeometry): g is ElementGeometry {
+	if (!g || typeof g !== 'object') return false;
+	const v = g as Record<string, unknown>;
+	return GEOMETRY_KEYS.every((k) => (like[k] === undefined ? v[k] === undefined : typeof v[k] === 'number' && Number.isFinite(v[k]))) && (v.w as number) >= 0 && (v.h as number) >= 0;
+}
+
+const sameGeometry = (a: ElementGeometry, b: ElementGeometry) => GEOMETRY_KEYS.every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) <= 1e-6);
+
+const isOnLabel = (g: ElementGeometry, [w, h]: [number, number]) => g.x >= -1e-6 && g.y >= -1e-6 && g.x + g.w <= w + 1e-6 && g.y + g.h <= h + 1e-6;
+
+/** Shrink (only when it is larger than the label) and move an element so it lies on the label. */
+function keepOnLabel(el: DesignElement, [w, h]: [number, number]) {
+	const k = Math.min(1, el.w > 0 ? w / el.w : 1, el.h > 0 ? h / el.h : 1);
+	if (k < 1) scaleElement(el, k, (el.x + el.w / 2) * (1 - k), (el.y + el.h / 2) * (1 - k));
+	el.x = Math.max(0, Math.min(el.x, w - el.w));
+	el.y = Math.max(0, Math.min(el.y, h - el.h));
 }
 
 export const editor = new EditorStore();

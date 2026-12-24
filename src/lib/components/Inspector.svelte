@@ -2,11 +2,14 @@
 	import {
 		AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
 		ArrowDownToLine, ArrowUpToLine, Bold, Contrast, Copy, Italic, RotateCw, Trash2, Underline, Replace, Circle,
-		Image, Minus, QrCode, Square, Type, Shapes
+		Image, Minus, QrCode, Square, Type, Shapes, Table, TableCellsMerge, TableCellsSplit, ArrowRight, ArrowDown
 	} from 'lucide-static';
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
-	import { FONTS, type DesignElement, type TextElement } from '../design/model';
+	import {
+		FONTS, cellAt, contentSize, mergeCells, resizeTableGrid, splitCell, tableCells, tableEdges,
+		type DesignElement, type TableCell, type TableElement, type TextElement
+	} from '../design/model';
 	import { iconSvg } from '../design/icons';
 	import { DEFAULT_EMOJI_GAMMA } from '../design/render';
 
@@ -24,6 +27,100 @@
 	});
 
 	const round = (v: number) => Math.round(v * 10) / 10;
+
+	// ---- Tables ----
+	let cellArea = $state<HTMLTextAreaElement>();
+	let handledCellFocus = editor.cellFocusRequest;
+
+	$effect(() => {
+		if (editor.cellFocusRequest !== handledCellFocus && cellArea) {
+			handledCellFocus = editor.cellFocusRequest;
+			cellArea.focus();
+			cellArea.select();
+		}
+	});
+
+	/** The table cell being edited (its anchor, for merged cells). */
+	const cell = $derived.by(() => {
+		const t = editor.tableCell;
+		if (el?.type !== 'table' || t?.id !== el.id) return null;
+		return cellAt(el, t.r, t.c) ?? null;
+	});
+
+	function setCell(patch: Partial<TableCell>, record = true) {
+		if (el?.type !== 'table' || !cell) return;
+		const cells = $state.snapshot(el.cells) as TableCell[][];
+		cells[cell.r][cell.c] = { ...cells[cell.r][cell.c], ...patch };
+		if (record) set({ cells });
+		else live({ cells });
+	}
+
+	/** The alignment all visible cells share, or null when they differ. */
+	const tableAlign = $derived.by(() => {
+		if (el?.type !== 'table') return null;
+		const drawn = tableCells(el);
+		const first = drawn[0]?.cell.align;
+		return first && drawn.every((t) => t.cell.align === first) ? first : null;
+	});
+
+	/** Align every cell, also the ones hidden under a merge so they match after unmerging. */
+	function setTableAlign(align: TableCell['align']) {
+		if (el?.type !== 'table') return;
+		const cells = ($state.snapshot(el.cells) as TableCell[][]).map((row) => row.map((c) => ({ ...c, align })));
+		set({ cells });
+	}
+
+	/** Tab / Shift+Tab move to the next / previous cell, like a spreadsheet. */
+	function cellKey(e: KeyboardEvent) {
+		if (e.key !== 'Tab' || el?.type !== 'table' || !cell) return;
+		const list = tableCells(el);
+		const i = list.findIndex((t) => t.r === cell.r && t.c === cell.c);
+		const next = list[i + (e.shiftKey ? -1 : 1)];
+		if (!next) return;
+		e.preventDefault();
+		editor.checkpoint();
+		editor.tableCell = { id: el.id, r: next.r, c: next.c };
+		editor.cellFocusRequest++;
+	}
+
+	function setGrid(t: TableElement, rows: number, cols: number) {
+		rows = Math.max(1, Math.min(30, Math.round(rows) || 1));
+		cols = Math.max(1, Math.min(20, Math.round(cols) || 1));
+		if (rows === t.rowHeights.length && cols === t.colWidths.length) return;
+		set(resizeTableGrid($state.snapshot(t) as TableElement, rows, cols));
+		const sel = editor.tableCell;
+		if (sel?.id === t.id && (sel.r >= rows || sel.c >= cols)) editor.tableCell = null;
+	}
+
+	/** Column widths / row heights in mm, as the table is drawn. */
+	function sizesMm(t: TableElement, axis: 'col' | 'row') {
+		const box = contentSize(t);
+		const e = axis === 'col' ? tableEdges(t.colWidths, box.w) : tableEdges(t.rowHeights, box.h);
+		return e.slice(1).map((v, i) => v - e[i]);
+	}
+
+	/** Set one column width / row height in mm; the table grows or shrinks by the difference. */
+	function setSizeMm(t: TableElement, axis: 'col' | 'row', i: number, mm: number) {
+		const sizes = sizesMm(t, axis);
+		sizes[i] = Math.max(1, mm);
+		const total = sizes.reduce((a, b) => a + b, 0);
+		// w/h are the box on the label; a quarter-turned table has its columns along the label's y.
+		const quarter = t.rotation === 90 || t.rotation === 270;
+		const alongW = (axis === 'col') !== quarter;
+		set({ ...(axis === 'col' ? { colWidths: sizes } : { rowHeights: sizes }), ...(alongW ? { w: total } : { h: total }) });
+	}
+
+	function merge(dir: 'right' | 'down') {
+		if (el?.type !== 'table' || !cell) return;
+		const cells = mergeCells($state.snapshot(el) as TableElement, cell.r, cell.c, dir);
+		if (cells) set({ cells });
+	}
+
+	function split() {
+		if (el?.type !== 'table' || !cell) return;
+		const cells = splitCell($state.snapshot(el) as TableElement, cell.r, cell.c);
+		if (cells) set({ cells });
+	}
 
 	function set(patch: Partial<DesignElement>) {
 		if (el) editor.update(el.id, patch);
@@ -47,13 +144,23 @@
 
 	function center(axis: 'x' | 'y') {
 		if (!el) return;
-		if (axis === 'x') set({ x: (editor.label.lengthMm - el.w) / 2 });
-		else set({ y: (editor.label.widthMm - el.h) / 2 });
+		if (axis === 'x') set({ x: (editor.view.lengthMm - el.w) / 2 });
+		else set({ y: (editor.view.widthMm - el.h) / 2 });
 	}
 
-	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, image: Image };
+	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, image: Image, table: Table };
 	const typeName = (e: DesignElement) =>
-		e.type === 'text' ? e.text.split('\n')[0] || 'Text' : e.type === 'icon' ? e.name : e.type === 'shape' ? e.shape : e.type === 'qr' ? 'QR code' : 'Image';
+		e.type === 'text'
+			? e.text.split('\n')[0] || 'Text'
+			: e.type === 'icon'
+				? e.name
+				: e.type === 'shape'
+					? e.shape
+					: e.type === 'qr'
+						? 'QR code'
+						: e.type === 'table'
+							? `Table ${e.rowHeights.length} × ${e.colWidths.length}`
+							: 'Image';
 </script>
 
 <section class="inspector">
@@ -61,8 +168,10 @@
 		<h3 class="section-title">Layers</h3>
 		{#if editor.elements.length}
 			<div class="layers">
-				{#each [...editor.elements].reverse() as item (item.id)}
+				<!-- Front layer first; numbered from the back, so adding an element doesn't renumber the others. -->
+				{#each [...editor.elements].reverse() as item, i (item.id)}
 					<button class="layer" onclick={() => (editor.selectedId = item.id)}>
+						<span class="num">{editor.elements.length - i}</span>
 						{#if item.type === 'icon'}{@html iconSvg(item.name, 16, 2)}{:else}<Icon svg={item.type === 'shape' ? (item.shape === 'ellipse' ? Circle : item.shape === 'line' ? Minus : Square) : typeIcon[item.type]} size={16} />{/if}
 						<span>{typeName(item)}</span>
 					</button>
@@ -181,8 +290,121 @@
 				<span>Content (URL or text)</span>
 				<textarea class="input" rows="2" bind:this={textArea} value={el.value} onfocus={() => editor.checkpoint()} oninput={(e) => live({ value: e.currentTarget.value })}></textarea>
 			</label>
+		{:else if el.type === 'table'}
+			{@const t = el as TableElement}
+			<!-- Two levels: the selected cell first, then settings for the whole table. -->
+			<div class="subhead">
+				<h4 class="section-title">Selected cell</h4>
+				{#if cell}<span>row {cell.r + 1}, column {cell.c + 1}{cell.rs > 1 || cell.cs > 1 ? ' (merged)' : ''}</span>{/if}
+			</div>
+			{#if cell}
+				{@const c = t.cells[cell.r][cell.c]}
+				<textarea
+					class="input"
+					rows="2"
+					bind:this={cellArea}
+					value={c.text}
+					onfocus={() => editor.checkpoint()}
+					oninput={(e) => setCell({ text: e.currentTarget.value }, false)}
+					onkeydown={cellKey}
+					placeholder="Type cell text (Tab: next cell)"
+					aria-label="Cell text"
+				></textarea>
+				<div class="row">
+					<div class="segmented">
+						<button class:on={c.align === 'left'} onclick={() => setCell({ align: 'left' })} title="Align this cell left"><Icon svg={AlignLeft} size={15} /></button>
+						<button class:on={c.align === 'center'} onclick={() => setCell({ align: 'center' })} title="Center this cell"><Icon svg={AlignCenter} size={15} /></button>
+						<button class:on={c.align === 'right'} onclick={() => setCell({ align: 'right' })} title="Align this cell right"><Icon svg={AlignRight} size={15} /></button>
+					</div>
+					<div class="segmented">
+						<button onclick={() => merge('right')} disabled={cell.c + cell.cs >= t.colWidths.length} title="Merge with the cell to the right">
+							<Icon svg={TableCellsMerge} size={15} /><Icon svg={ArrowRight} size={12} />
+						</button>
+						<button onclick={() => merge('down')} disabled={cell.r + cell.rs >= t.rowHeights.length} title="Merge with the cell below">
+							<Icon svg={TableCellsMerge} size={15} /><Icon svg={ArrowDown} size={12} />
+						</button>
+						<button onclick={split} disabled={cell.rs === 1 && cell.cs === 1} title="Unmerge"><Icon svg={TableCellsSplit} size={15} /></button>
+					</div>
+				</div>
+			{:else}
+				<p class="muted">Click a cell on the label to type in it. Drag the lines between cells to resize them.</p>
+			{/if}
+			<div class="subhead">
+				<h4 class="section-title">Whole table</h4>
+			</div>
+			<div class="grid2">
+				<label class="field">
+					<span>Rows</span>
+					<input class="input" type="number" min="1" max="30" step="1" value={t.rowHeights.length} onchange={(e) => setGrid(t, num(e), t.colWidths.length)} />
+				</label>
+				<label class="field">
+					<span>Columns</span>
+					<input class="input" type="number" min="1" max="20" step="1" value={t.colWidths.length} onchange={(e) => setGrid(t, t.rowHeights.length, num(e))} />
+				</label>
+			</div>
+			<div class="field">
+				<span>Column widths (mm)</span>
+				<div class="sizes">
+					{#each sizesMm(t, 'col') as v, i (i)}
+						<input class="input" type="number" min="1" step="0.5" value={round(v)} onchange={(e) => setSizeMm(t, 'col', i, num(e))} aria-label="Column {i + 1} width" />
+					{/each}
+				</div>
+			</div>
+			<div class="field">
+				<span>Row heights (mm)</span>
+				<div class="sizes">
+					{#each sizesMm(t, 'row') as v, i (i)}
+						<input class="input" type="number" min="1" step="0.5" value={round(v)} onchange={(e) => setSizeMm(t, 'row', i, num(e))} aria-label="Row {i + 1} height" />
+					{/each}
+				</div>
+			</div>
+			<div class="grid2">
+				<label class="check">
+					<input type="checkbox" checked={t.border} onchange={(e) => set({ border: e.currentTarget.checked })} />
+					Borders
+				</label>
+				<label class="field inline" class:disabled={!t.border}>
+					<span>Line (mm)</span>
+					<input class="input" type="number" min="0.1" max="3" step="0.05" value={Math.round(t.borderWidth * 100) / 100} disabled={!t.border} onchange={(e) => set({ borderWidth: Math.max(0.1, num(e)) })} />
+				</label>
+			</div>
+			<label class="field">
+				<span>Font</span>
+				<select class="input" value={t.font} onchange={(e) => set({ font: e.currentTarget.value })}>
+					{#each FONTS as f (f.family)}<option value={f.family} style:font-family={f.family}>{f.label}</option>{/each}
+				</select>
+			</label>
+			<div class="row">
+				<div class="segmented">
+					<button class:on={t.bold} onclick={() => set({ bold: !t.bold })} title="Bold"><Icon svg={Bold} size={15} /></button>
+				</div>
+				<!-- None is highlighted while cells are aligned differently. -->
+				<div class="segmented">
+					<button class:on={tableAlign === 'left'} onclick={() => setTableAlign('left')} title="Align all cells left"><Icon svg={AlignLeft} size={15} /></button>
+					<button class:on={tableAlign === 'center'} onclick={() => setTableAlign('center')} title="Center all cells"><Icon svg={AlignCenter} size={15} /></button>
+					<button class:on={tableAlign === 'right'} onclick={() => setTableAlign('right')} title="Align all cells right"><Icon svg={AlignRight} size={15} /></button>
+				</div>
+				<div class="segmented">
+					<button class:on={t.valign === 'top'} onclick={() => set({ valign: 'top' })} title="Top"><Icon svg={AlignVerticalJustifyStart} size={15} /></button>
+					<button class:on={t.valign === 'middle'} onclick={() => set({ valign: 'middle' })} title="Middle"><Icon svg={AlignVerticalJustifyCenter} size={15} /></button>
+					<button class:on={t.valign === 'bottom'} onclick={() => set({ valign: 'bottom' })} title="Bottom"><Icon svg={AlignVerticalJustifyEnd} size={15} /></button>
+				</div>
+			</div>
+			<div class="grid2">
+				<label class="field">
+					<span>Size (pt)</span>
+					<input class="input" type="number" min="3" max="72" step="0.5" value={t.size} onchange={(e) => set({ size: Math.max(2, num(e)) })} />
+				</label>
+				<label class="field">
+					<span>Cell padding (mm)</span>
+					<input class="input" type="number" min="0" max="10" step="0.1" value={round(t.padding)} onchange={(e) => set({ padding: Math.max(0, num(e)) })} />
+				</label>
+			</div>
 		{:else if el.type === 'image'}
-			<label class="check"><input type="checkbox" checked={el.dither} onchange={(e) => set({ dither: e.currentTarget.checked })} /> Dither (for photos)</label>
+			<div class="checks">
+				<label class="check"><input type="checkbox" checked={el.dither} onchange={(e) => set({ dither: e.currentTarget.checked })} /> Dither (for photos)</label>
+				<label class="check"><input type="checkbox" checked={!!el.colorAsBlack} onchange={(e) => set({ colorAsBlack: e.currentTarget.checked })} /> Colours print as black</label>
+			</div>
 			<label class="field">
 				<span>Threshold · {el.threshold}</span>
 				<input type="range" min="10" max="245" step="1" value={el.threshold} onpointerdown={() => editor.checkpoint()} oninput={(e) => live({ threshold: num(e) })} />
@@ -216,6 +438,25 @@
 		gap: 8px;
 	}
 
+	/* Heading of a group of settings inside one element's inspector. */
+	.subhead {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+		padding-top: 10px;
+		border-top: 1px solid var(--line);
+	}
+
+	.subhead .section-title {
+		margin: 0;
+	}
+
+	.subhead span {
+		font-size: 12px;
+		color: var(--muted);
+	}
+
 	.head .section-title {
 		margin: 0;
 	}
@@ -241,8 +482,35 @@
 		height: 34px;
 	}
 
+	/* `align-self: end` lines a checkbox up with the input beside it in a grid; on its own row in
+	   the panel it would push the checkbox to the right edge instead. */
+	.inspector > .check,
+	.checks .check {
+		align-self: start;
+	}
+
+	/* Checkboxes that belong together, stacked closely. */
+	.checks {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.checks .check {
+		height: 26px;
+	}
+
 	.field.disabled {
 		opacity: 0.5;
+	}
+
+	.sizes {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+		gap: 6px;
+	}
+
+	.sizes .input {
+		padding: 0 6px;
 	}
 
 	.geom {
@@ -311,6 +579,15 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.layer .num {
+		flex: none;
+		min-width: 14px;
+		text-align: right;
+		color: var(--muted);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.danger:hover:not(:disabled) {
