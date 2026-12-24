@@ -339,9 +339,26 @@ class EditorStore {
 			return;
 		}
 		this.checkpoint();
-		this.fitElements(this.viewOf(old), this.viewOf(label));
+		const from = this.viewOf(old);
+		// Another label: keep editing the design the way it is laid out, instead of showing the new
+		// label however it was last shown, which would rescale the design to a differently shaped
+		// frame. An empty label that was never turned has nothing to keep and opens as it comes.
+		if (label.id !== old.id && (this.elements.length || this.orientations[old.id])) {
+			this.orientations = { ...this.orientations, [label.id]: this.carriedOrientation(old, label) };
+		}
+		this.fitElements(from, this.viewOf(label));
 		this.label = label;
 		this.persist();
+	}
+
+	/** The orientation for `next` that continues the one `old` (the current label) is edited in. */
+	private carriedOrientation(old: LabelSpec, next: LabelSpec): Orientation {
+		const square = (l: LabelSpec) => l.lengthMm === l.widthMm;
+		// Same shape on screen: portrait stays portrait.
+		if (!square(old) && !square(next)) return this.orientation;
+		// A square label looks the same both ways, so keep whether the design is printed turned.
+		const native = nativeOrientation(next);
+		return this.turned ? (native === 'landscape' ? 'portrait' : 'landscape') : native;
 	}
 
 	/** Scale the layout uniformly from one editor frame to another, keeping its composition. */
