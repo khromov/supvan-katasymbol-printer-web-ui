@@ -252,22 +252,27 @@ function drawTable(ctx: CanvasRenderingContext2D, el: TableElement, w: number, h
 			ctx.fillRect(rx, ty, t, by + t - ty);
 		}
 		if (!cell.text) continue;
-		const inset = pad + t / 2;
-		const cw = x1 - x0 - inset * 2;
-		const ch = y1 - y0 - inset * 2;
+		// Padding counts from the line's inner edge: a whole line on the table's outside, half of
+		// one between cells. A single inset would put text on an outer edge under the border.
+		const left = pad + (c === 0 ? t : t / 2);
+		const right = pad + (c + cs === xs.length - 1 ? t : t / 2);
+		const top = pad + (r === 0 ? t : t / 2);
+		const bottom = pad + (r + rs === ys.length - 1 ? t : t / 2);
+		const cw = x1 - x0 - left - right;
+		const ch = y1 - y0 - top - bottom;
 		if (cw <= 0 || ch <= 0) continue;
 		ctx.save();
 		ctx.beginPath();
-		ctx.rect(x0 + inset, y0 + inset, cw, ch);
+		ctx.rect(x0 + left, y0 + top, cw, ch);
 		ctx.clip();
 		ctx.font = fontSpec(el, px);
 		ctx.textBaseline = 'alphabetic';
 		const { lines } = wrap(ctx, cell.text, cw);
-		let y = y0 + inset + verticalLayout(ctx, lines, px, lineH, ch, el.valign).baseline;
+		let y = y0 + top + verticalLayout(ctx, lines, px, lineH, ch, el.valign).baseline;
 		for (const line of lines) {
 			const inkX = inkExtent(ctx, line);
 			const lx = cell.align === 'left' ? inkX.left : cell.align === 'right' ? cw - inkX.right : (cw - inkX.width) / 2 + inkX.left;
-			ctx.fillText(line, x0 + inset + lx, y);
+			ctx.fillText(line, x0 + left + lx, y);
 			y += lineH;
 		}
 		ctx.restore();

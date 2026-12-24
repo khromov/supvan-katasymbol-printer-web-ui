@@ -4,6 +4,7 @@
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
 	import { printer } from '../stores/printer.svelte';
+	import { templates } from '../stores/templates.svelte';
 	import { bitmapToCanvas, prepareAssets, renderBitmap, renderDesign } from '../design/render';
 	import { labelShape } from '../catalog';
 	import { cellAt, contentSize, tableEdges, type DesignElement, type TableElement } from '../design/model';
@@ -143,9 +144,11 @@
 			editor.checkpoint();
 			d.moved = true;
 		}
-		const min = 1;
 		const a = d.orig[d.i - 1];
 		const b = d.orig[d.i];
+		// Neither side goes below 1 mm, or below its own size if it is already smaller (many rows on
+		// a narrow tape): a fixed 1 mm there would push the other side negative.
+		const min = Math.min(1, a, b);
 		const delta = Math.max(min - a, Math.min(b - min, d.axis === 'col' ? local.x : local.y));
 		const next = [...d.orig];
 		next[d.i - 1] = a + delta;
@@ -158,7 +161,11 @@
 		const rect = paper.getBoundingClientRect();
 		const box = contentSize(el);
 		const p = toLocal((clientX - rect.left) / scale - (el.x + el.w / 2), (clientY - rect.top) / scale - (el.y + el.h / 2), el.rotation);
-		const find = (edges: number[], v: number) => Math.max(0, Math.min(edges.length - 2, edges.findIndex((x) => x > v) - 1));
+		// The cell whose edges enclose v; on or past the last edge that is the last cell, not the first.
+		const find = (edges: number[], v: number) => {
+			const i = edges.findIndex((x) => x > v);
+			return i < 0 ? edges.length - 2 : Math.max(0, i - 1);
+		};
 		const xs = tableEdges(el.colWidths, box.w);
 		const ys = tableEdges(el.rowHeights, box.h);
 		const hit = cellAt(el, find(ys, p.y + box.h / 2), find(xs, p.x + box.w / 2));
@@ -282,6 +289,8 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
+		// The templates dialog covers the stage: Delete, arrows or undo there are not for the design behind it.
+		if (templates.open) return;
 		const t = e.target as HTMLElement;
 		if (t.closest('input, textarea, select, [contenteditable]')) return;
 		const mod = e.metaKey || e.ctrlKey;

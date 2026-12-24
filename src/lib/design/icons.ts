@@ -77,10 +77,13 @@ function points(s: string): number[] {
 		.map(Number);
 }
 
+/** An icon's own entry: a name from a file, like "toString", must not find something inherited. */
+const nodeOf = (name: string) => (nodes && Object.hasOwn(nodes, name) ? nodes[name] : undefined);
+
 function toPaths(name: string) {
 	const cached = pathCache.get(name);
 	if (cached) return cached;
-	const node = nodes?.[name];
+	const node = nodeOf(name);
 	if (!node) return [];
 	const out: { path: Path2D; fill: boolean }[] = [];
 	for (const [tag, a] of node) {
@@ -148,7 +151,7 @@ export function drawIcon(ctx: CanvasRenderingContext2D, name: string, x: number,
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 export function iconSvg(name: string, size = 24, strokeWidth = 2): string {
-	const node = nodes?.[name];
+	const node = nodeOf(name);
 	if (!node) return '';
 	const children = node
 		.map(([tag, a]) => `<${tag} ${Object.entries(a).map(([k, v]) => `${k}="${esc(String(v))}"`).join(' ')}/>`)
