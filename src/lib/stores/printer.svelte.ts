@@ -1,5 +1,6 @@
 import {
 	bluetoothAvailable,
+	familyFromBluetoothName,
 	grantedBluetoothPort,
 	grantedPrinter,
 	openBlePrinter,
@@ -25,6 +26,7 @@ import { E11_END_MARGIN_MM, E11_PRINT_DOTS } from '../printer/families/e11';
 import { E12_HEAD_DOTS } from '../printer/families/e12';
 import { familyOptions } from '../printer/options';
 import type { Family } from '../printer/types';
+import { detectPlatform } from '../platform';
 
 const FAMILY_KEY = 'katasymbol-web:family';
 const LINK_KEY = 'katasymbol-web:link';
@@ -87,17 +89,29 @@ function bluetoothErrorMessage(e: unknown): string {
 	return `Couldn't connect over Bluetooth: ${trimDots(raw)}.`;
 }
 
+/**
+ * Desktop Linux: Chrome can't ask BlueZ for an LE connection, so BlueZ may connect these dual-mode
+ * printers over classic Bluetooth, where Web Bluetooth fails (issue #14). Point to Web Serial
+ * instead, except for the E11 and E12, which only have LE.
+ */
+function linuxSerialHint(deviceName: string | undefined): string {
+	if (detectPlatform() !== 'linux' || /CrOS/.test(navigator.userAgent) || !webSerialSupported()) return '';
+	const family = familyFromBluetoothName(deviceName);
+	if (family !== 't5080' && family !== 't15') return '';
+	return ' If it keeps failing on Linux, pair the printer in your Bluetooth settings, restart the browser and open this page with ?bt=serial at the end of the address.';
+}
+
 /** Plain-language message for a failed Bluetooth LE (Web Bluetooth) connection. */
-function bleErrorMessage(e: unknown): string {
+function bleErrorMessage(e: unknown, deviceName?: string): string {
 	const err = e as Error & { code?: string };
 	const raw = err?.message ?? String(e);
 	if (err?.code === 'unsupported') return raw;
 	if (/adapter|bluetooth is (off|disabled)|not available/i.test(raw))
 		return 'Bluetooth is turned off or unavailable on this device. Turn it on and try again.';
 	if (err?.name === 'NotFoundError' || /no services matching/i.test(raw))
-		return "This printer doesn't offer a Bluetooth LE service the app knows. Make sure it's a T50/T80, E10/T10-series, E11 or E12 printer, or try USB.";
+		return "This printer doesn't offer a Bluetooth LE service the app knows. Make sure it's a T50/T80, E10/T10-series, E11 or E12 printer, or try USB." + linuxSerialHint(deviceName);
 	if (err?.name === 'NetworkError' || /gatt|connect/i.test(raw))
-		return "Couldn't connect to the printer over Bluetooth. Check that it's switched on, close the Katasymbol or SUPRINT app on other phones or tablets, and try again.";
+		return "Couldn't connect to the printer over Bluetooth. Check that it's switched on, close the Katasymbol or SUPRINT app on other phones or tablets, and try again." + linuxSerialHint(deviceName);
 	if (err?.code === 'timeout')
 		return "The printer didn't answer over Bluetooth. Switch it off and on again, then retry.";
 	return `Couldn't connect over Bluetooth: ${trimDots(raw)}.`;
@@ -327,7 +341,7 @@ class PrinterStore {
 			this.addLog(`connect failed: ${(e as Error).message}`);
 			this.state = 'disconnected';
 			this.model = null;
-			if (!quiet) this.setError(bleErrorMessage(e), (e as Error).message);
+			if (!quiet) this.setError(bleErrorMessage(e, device.name), (e as Error).message);
 		}
 	}
 

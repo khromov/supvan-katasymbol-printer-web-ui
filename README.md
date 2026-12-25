@@ -56,6 +56,14 @@ Both carry the same `7E 5A` frames (ported from the Katasymbol Android app; see
 `src/lib/printer/families/t5080-bt.ts` and `ble.ts`). Over LE the printer doesn't acknowledge data
 frames. Add `?debug` to the URL to see a copyable protocol log.
 
+**On Linux**, use classic Bluetooth. Chrome can't ask BlueZ for an LE connection there, so BlueZ may
+connect to the printer over classic Bluetooth and Web Bluetooth fails with "Unknown error when
+connecting to the device". Pair the printer (`bluetoothctl`: `pair`, then `trust`), restart Chrome and
+open the app with `?bt=serial`. Reported working with a T50M Pro on Ubuntu with BlueZ 5.72
+([#14](https://github.com/khromov/supvan-katasymbol-printer-web-ui/issues/14)). Chrome on Linux has Web
+Bluetooth off by default (`chrome://flags/#enable-web-bluetooth`); while it is off, the app uses
+classic Bluetooth without `?bt=serial`.
+
 ## Bluetooth (E10 / T10 series)
 
 The E10 and the T10, T10A, T11, T12, T10 Plus, T10 Pro, T1, A10 Plus and A10 Pro are small Bluetooth
