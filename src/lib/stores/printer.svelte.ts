@@ -95,10 +95,13 @@ function bluetoothErrorMessage(e: unknown): string {
  * instead, except for the E11 and E12, which only have LE.
  */
 function linuxSerialHint(deviceName: string | undefined): string {
-	if (detectPlatform() !== 'linux' || /CrOS/.test(navigator.userAgent) || !webSerialSupported()) return '';
+	if (!deviceName || detectPlatform() !== 'linux' || /CrOS/.test(navigator.userAgent) || !webSerialSupported()) return '';
 	const family = familyFromBluetoothName(deviceName);
 	if (family !== 't5080' && family !== 't15') return '';
-	return ' If it keeps failing on Linux, pair the printer in your Bluetooth settings, restart the browser and open this page with ?bt=serial at the end of the address.';
+	// The whole address, because the page may already have a query (?quick, ?debug).
+	const url = new URL(location.href);
+	url.searchParams.set('bt', 'serial');
+	return ` If it keeps failing on Linux, pair the printer in your Bluetooth settings, restart the browser and open ${url.href}`;
 }
 
 /** Plain-language message for a failed Bluetooth LE (Web Bluetooth) connection. */

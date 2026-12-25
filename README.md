@@ -59,8 +59,8 @@ frames. Add `?debug` to the URL to see a copyable protocol log.
 **On Linux**, use classic Bluetooth. Chrome can't ask BlueZ for an LE connection there, so BlueZ may
 connect to the printer over classic Bluetooth and Web Bluetooth fails with "Unknown error when
 connecting to the device". Pair the printer (`bluetoothctl`: `pair`, then `trust`), restart Chrome and
-open the app with `?bt=serial`. Reported working with a T50M Pro on Ubuntu with BlueZ 5.72
-([#14](https://github.com/khromov/supvan-katasymbol-printer-web-ui/issues/14)). Chrome on Linux has Web
+open the app with `?bt=serial` (`&bt=serial` if the address already has a `?`). Reported working with a
+T50M Pro on Ubuntu with BlueZ 5.72 ([#14](https://github.com/khromov/supvan-katasymbol-printer-web-ui/issues/14)). Chrome on Linux has Web
 Bluetooth off by default (`chrome://flags/#enable-web-bluetooth`); while it is off, the app uses
 classic Bluetooth without `?bt=serial`.
 
