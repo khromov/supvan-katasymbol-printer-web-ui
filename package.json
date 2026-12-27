@@ -16,9 +16,9 @@
     "catalog:compare": "node scripts/compare-catalog.mjs",
     "test:t15": "tsx scripts/test-t15.ts",
     "test:t5080": "tsx scripts/test-t5080.ts",
+    "test:g": "tsx scripts/test-g.ts",
     "test:e11": "tsx scripts/test-e11.ts",
     "test:e12": "tsx scripts/test-e12.ts",
-    "test:g": "tsx scripts/test-g.ts",
     "test:roundtrip": "tsx scripts/test-roundtrip.ts"
   },
   "devDependencies": {
