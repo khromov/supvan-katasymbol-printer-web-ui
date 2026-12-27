@@ -109,8 +109,9 @@ function measureLine(ctx: CanvasRenderingContext2D, text: string, f: Font): Line
 	if (!text.trim() || !length) return { ...line, length: 0 };
 	if (RTL.test(text)) {
 		// Taking these apart would lose the order and the joined letter shapes that the canvas works
-		// out for the line. Show the whole line through narrow slices instead, each turned a little.
-		const n = Math.max(1, Math.ceil(length / (f.px * 0.2)));
+		// out for the line. Show the whole line through narrow slices instead, each turned a little:
+		// so little that a stroke running through several of them doesn't break into steps.
+		const n = Math.max(1, Math.ceil(length / Math.max(1, f.px * 0.02)));
 		for (let i = 0; i < n; i++) {
 			const slice: [number, number] = [(length * i) / n, (length * (i + 1)) / n];
 			const at = (slice[0] + slice[1]) / 2;
@@ -215,14 +216,23 @@ const share = (a: TextElement['align'] | TextElement['valign']) => (a === 'left'
 
 type Laid = { text: ShapedText; fits: boolean };
 
+/** Up to this many spaces, fitted text is tried with every combination of line breaks (1024 of them). */
+const MAX_GAPS = 10;
+
 /** Straight lines turned by `tilt` inside the box. */
 function layTilted(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: number, f: Font, tools: TextTools): Laid {
 	const angle = ((el.tilt ?? 0) % 360) * RAD;
 	const cos = Math.cos(angle);
 	const sin = Math.sin(angle);
+	const inks = new Map<string, Ink>();
+	const inkOfLine = (l: string): Ink => {
+		const ink = inks.get(l) ?? inkOf(ctx, l, f);
+		inks.set(l, ink);
+		return ink;
+	};
 	const place = (lines: string[]): Laid => {
 		const text: ShapedText = { px: f.px, pieces: [], underlines: [] };
-		const measured = lines.map((l) => ({ l, ink: inkOf(ctx, l, f) }));
+		const measured = lines.map((l) => ({ l, ink: inkOfLine(l) }));
 		const widest = Math.max(...measured.map(({ ink }) => ink.left + ink.right));
 		measured.forEach(({ l, ink }, i) => {
 			if (!l.trim()) return;
@@ -238,8 +248,26 @@ function layTilted(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h:
 	const typed = el.text.split('\n');
 	const plain = place(typed);
 	if (plain.fits) return plain;
+	const gaps = [...el.text.matchAll(/[^\S\n]+/g)];
+	if (el.fit && gaps.length <= MAX_GAPS) {
+		// A slanted block has more room in the middle than at its corners, so the best breaks aren't
+		// the ones that fill each line. Try them all.
+		for (let set = 1; set < 1 << gaps.length; set++) {
+			let broken = '';
+			let from = 0;
+			gaps.forEach((g, i) => {
+				if (!((set >> i) & 1)) return;
+				broken += `${el.text.slice(from, g.index)}\n`;
+				from = g.index + g[0].length;
+			});
+			const wrapped = place((broken + el.text.slice(from)).split('\n'));
+			if (wrapped.fits) return wrapped;
+		}
+		return plain;
+	}
 	const [c, s] = [Math.abs(cos), Math.abs(sin)];
-	for (let n = typed.length; ; n++) {
+	// There are never more lines than words; without that limit, no line spacing would mean no end.
+	for (let n = typed.length; n <= typed.length + gaps.length; n++) {
 		const blockH = (n - 1) * f.lineH + f.px;
 		const room = Math.min(c > 1e-6 ? (w - blockH * s) / c : Infinity, s > 1e-6 ? (h - blockH * c) / s : Infinity);
 		if (room < f.px * 0.4 || blockH * c > h || blockH * s > w) break;
@@ -348,10 +376,11 @@ function layRing(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: n
 	// Letters are straight, so their corners stick out past the ellipse a little: move in by as much.
 	let inset = 0;
 	let laid = place(inset);
-	for (let i = 0; i < 4 && laid.text.pieces.length; i++) {
+	for (let i = 0; laid.text.pieces.length; i++) {
 		const b = bounds(laid.text);
 		const over = Math.max(-b.left, -b.top, b.right - w, b.bottom - h);
-		if (over <= 0.01) return laid;
+		if (over <= 0.01) break;
+		if (i === 4) return { ...laid, fits: false };
 		inset += over;
 		laid = place(inset);
 	}
@@ -364,8 +393,8 @@ function layRing(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: n
  */
 export function shapeText(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: number, scale: number, tools: TextTools): ShapedText {
 	if (!el.text.trim()) return { px: 1, pieces: [], underlines: [] };
-	// Half a unit clear of the box's edges, as anti-aliased ink reaches a little further than measured.
-	const edge = 0.5;
+	// A unit clear of the box's edges, as anti-aliased ink reaches a little further than measured.
+	const edge = 1;
 	w = Math.max(1, w - edge * 2);
 	h = Math.max(1, h - edge * 2);
 	const lay = (px: number): Laid => {

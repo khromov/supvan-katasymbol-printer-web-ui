@@ -149,7 +149,7 @@
 	}
 
 	/** An angle as the sliders show it: -180..180, to a tenth of a degree. */
-	const degrees = (v: number) => round(v - 360 * Math.round(v / 360));
+	const degrees = (v: number) => round(Math.abs(v) <= 180 ? v : v - 360 * Math.round(v / 360));
 
 	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, image: Image, table: Table };
 	const typeName = (e: DesignElement) =>

@@ -197,7 +197,8 @@
 		const y = (e.clientY - rect.top) / scale;
 		const hit = (o: DesignElement) => {
 			if (x < o.x || x > o.x + o.w || y < o.y || y > o.y + o.h) return false;
-			if (o.type !== 'text' || o.path !== 'ellipse') return true;
+			// White on black covers its whole box, and empty text has nothing else to press.
+			if (o.type !== 'text' || o.path !== 'ellipse' || o.invert || !o.text.trim()) return true;
 			const box = contentSize(o);
 			const p = toLocal(x - (o.x + o.w / 2), y - (o.y + o.h / 2), o.rotation);
 			return isOnText(o, p.x + box.w / 2, p.y + box.h / 2, 1);

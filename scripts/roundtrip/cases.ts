@@ -23,7 +23,7 @@ import {
 import { prepareAssets } from '../../src/lib/design/render';
 import { editor } from '../../src/lib/stores/editor.svelte';
 import type { LabelSpec } from '../../src/lib/printer/types';
-import { LOOKALIKES } from './losses';
+import { LIMITS, LOOKALIKES } from './losses';
 
 export interface Case {
 	name: string;
@@ -167,6 +167,18 @@ export const CASES: Case[] = [
 			text('Bent upwards gÅ', [19.219, 31.377, 28.3, 14.9], { path: 'arc', bend: 140, font: 'Caveat' });
 			text('Bent down\nin two lines', [2.613, 48.133, 44.9, 17.7], { path: 'arc', bend: -75, underline: true, align: 'right' });
 			text('Bent white 🐸', [3.377, 67.219, 43.7, 11.3], { path: 'arc', tilt: 6, invert: true, italic: true });
+		}
+	},
+	{
+		name: LIMITS,
+		async build() {
+			await start('5560');
+			// The first word alone is too long for the box.
+			text('Extraordinarily fine print', [2.377, 1.619, 21.3, 21.7], { tilt: 25, fit: false, size: 12, lineHeight: 1.3 });
+			text('Steep words that wrap', [43.219, 1.713, 32.1, 19.7], { tilt: 45, font: 'Roboto Condensed' });
+			text('שלום', [79.133, 1.619, 30, 21], { path: 'arc', bend: -180 });
+			// Letters wide enough that moving them in from the edge moves them out at a side.
+			text('██████████', [10.377, 1.619, 98.89, 46.16], { path: 'ellipse', ringSide: 'bottom', ringAngle: 103.9, ringSpan: 266, align: 'left', font: 'Merriweather', underline: true, lineHeight: 1.86 });
 		}
 	},
 	{

@@ -16,6 +16,12 @@ export interface TemplateFile {
  */
 export const LOOKALIKES = 'two pictures alike at both ends';
 
+/**
+ * Name of the case with tilted and curved text that once went wrong. The test looks at its second
+ * element (wrapped by the app) and its third (one Hebrew word) more closely.
+ */
+export const LIMITS = 'text, tilted and bent at the limits';
+
 export interface Loss {
 	/** Case whose file is damaged. */
 	name: string;
@@ -60,6 +66,8 @@ export const LOSSES: Loss[] = [
 	lose('text, tilted and bent', 'text', 'tilt'),
 	lose('text, tilted and bent', 'text', 'path'),
 	lose('text, tilted and bent', 'text', 'bend'),
+	// Without line spacing, wrapping tilted text once never ended.
+	lose(LIMITS, 'text', 'lineHeight', 0),
 	lose('text around a round label', 'text', 'path'),
 	lose('text around a round label', 'text', 'ringSide'),
 	lose('text around a round label', 'text', 'ringAngle'),
