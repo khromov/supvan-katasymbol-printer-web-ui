@@ -289,7 +289,9 @@ export function gCanvas(page: Bitmap, label: LabelSpec, o: GCanvasOptions): GCan
 	if (o.signLabel) tapeLengthS = snap((42 - 2 - 2) * dpi);
 
 	// canvas = tapeLengthS x tapeWidth; drawImage(crop, 0, 0, tapeLengthS, tapeWidth); getImageData.
-	const image = drawImage(crop, 0, 0, crop.width, crop.height, tapeLengthS, tapeWidth);
+	// The crop has whole dots, so it goes onto whole dots too: at 11.8 dots/mm the official sizes
+	// have a fraction, and stretching the crop by it would print one column and one row twice.
+	const image = drawImage(crop, 0, 0, crop.width, crop.height, Math.trunc(tapeLengthS), Math.trunc(tapeWidth));
 	return { image, widthMm: tapeLengthS / dpi, heightMm: Math.ceil(snap(tapeWidth / dpi)) };
 }
 
