@@ -8,8 +8,8 @@
 
 Design and print labels on Katasymbol / Supvan label printers straight from the browser, over USB or Bluetooth.
 A web replacement for the KatasymbolEditor desktop app: add text, icons (all ~1,850 Lucide icons,
-searchable), QR codes, barcodes, shapes, images and tables, edit the label in portrait or landscape, see
-exactly which dots will print, and print. Designs can be saved as named templates in the browser
+searchable), QR codes, barcodes, shapes, images and tables, tilt text or run it along an arc or around an
+ellipse, edit the label in portrait or landscape, see exactly which dots will print, and print. Designs can be saved as named templates in the browser
 (**Templates** in the header) and exported to / imported from `.json` files.
 
 ```sh
@@ -19,6 +19,20 @@ npm run dev        # https://localhost:5173 (self-signed, also on the LAN), open
 
 Click **Connect printer** and pick the SUPVAN "USB Device". After the first time the app reconnects
 automatically. The printer's loaded label is detected (T50/T80 and G series) and the design follows it.
+
+### Tilted and curved text
+
+Select a text element to set how it runs, under **Shape**:
+
+- **Straight**, tilted by any angle with **Tilt**. The box stays upright and the text turns inside it,
+  so give steep text a taller box.
+- **Arc**: **Bend** curves the text up or down, to half a circle at most. It can be tilted too.
+- **Ellipse**: text around an ellipse that fills the box, along its top or its bottom, both readable
+  the right way up. **Position** moves it round; the alignment buttons choose whether it starts, is
+  centred or ends there. With "Fit text to box", **Reaches around** sets how far it may go.
+  **Ellipse text** in the Add panel makes one that follows the edge of a round label.
+
+Text on an arc or ellipse only breaks where you press Enter; each line gets its own curve.
 
 ## Connecting your printer
 
@@ -189,7 +203,7 @@ SUPRINT Android app. Models listed only in SupvanEditor are not hardware-tested:
 | T50/T80 (`t5080`)  | T50M, T50M Plus, T50M Pro (incl. the 2026 `1820:207f` revision), T50S, T50i, T50 Max, T80M, T80M Pro, A80 Pro, T80 Max | Encoder byte-identical to the official app; printed on a real T50M Pro (USB `1820:2076`)                       |
 | SP (`sp`)          | SP650, SP650E, SP350, SP750, K68, CS603, XS606                  | Byte-identical encoder; not hardware-tested                                                                    |
 | TP (`tp`, `tp86a`) | TP76i, TP80A, TP86A, TP96, TP56, TP66i, TP76E, TP86E, TP90, XT/CT variants | Byte-identical encoders and full-job report streams in simulation; not hardware-tested                         |
-| G (`g`)            | G11 Pro, G15 Pro, G15 MPro, G15 Max, Q15 Pro, G18 Pro, G21, G21 Pro/Plus, G25, G25M, G25 Plus, Q25, G28, G28 Pro/Plus, CG/XG variants | Byte-identical at 203 dpi; 300 dpi (G25/G28) geometry is a best effort because the official code crashes there |
+| G (`g`)            | G11 Pro, G15 Pro, G15 MPro, G15 Max, Q15 Pro, G18 Pro, G21, G21 Pro/Plus, G25, G25M, G25 Plus, Q25, G28, G28 Pro/Plus, CG/XG variants | Byte-identical at 203 dpi; 300 dpi (G25/G28) geometry is a best effort because the official code crashes there; `npm run test:g` checks that designs print dot for dot |
 | E10/T10 (`t15`)    | E10, T10, T10A, T11, T12, T10 Plus, T10 Pro, T1, A10 Plus, A10 Pro (Bluetooth only) | Ported from SUPRINT 1.5.0 (classic Bluetooth) and the iOS app (BLE); same bytes as SUPRINT in emulation; printed on an E10 over BLE (macOS Chrome) and classic Bluetooth (Android Chrome) |
 | E11 (`e11`)        | E11 (Bluetooth LE only)                                        | Ported from Katasymbol 1.4.29 / SUPRINT 1.5.0 (`G15Print`); same bytes as SUPRINT in emulation; not hardware-tested |
 | E12 (`e12`)        | E12 (Bluetooth LE only)                                        | Ported from supvan-e12 (Python, tested on an E12); buffers identical to it; emulated jobs pass; not yet printed from the browser |

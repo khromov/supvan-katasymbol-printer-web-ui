@@ -25,7 +25,7 @@ import zlib from 'node:zlib';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createServer } from 'vite';
 import { Chrome, type Page } from './roundtrip/chrome.ts';
-import { LOOKALIKES, LOSSES, type TemplateFile } from './roundtrip/losses.ts';
+import { LIMITS, LOOKALIKES, LOSSES, NO_LATIN, type TemplateFile } from './roundtrip/losses.ts';
 import type * as InPage from './roundtrip/page.ts';
 
 /** How a design looks, or why it can't be seen. */
@@ -133,6 +133,44 @@ function inkIn(shot: InPage.Shot, perMm: number, box: { x: number; y: number; w:
 	let n = 0;
 	for (let y = Math.max(0, Math.ceil(box.y * perMm)); y < Math.min(shot.height, Math.floor((box.y + box.h) * perMm)); y++)
 		for (let x = Math.max(0, Math.ceil(box.x * perMm)); x < Math.min(shot.width, Math.floor((box.x + box.w) * perMm)); x++) if (p[y * shot.width + x] !== WHITE) n++;
+	return n;
+}
+
+/** Inked pixels of a drawing that lie wholly outside a box given in mm. */
+function inkOutside(shot: InPage.Shot, perMm: number, box: { x: number; y: number; w: number; h: number }): number {
+	const p = pixels(shot);
+	let n = 0;
+	for (let i = 0; i < p.length; i++) {
+		const x = i % shot.width;
+		const y = Math.floor(i / shot.width);
+		const outside = x + 1 <= box.x * perMm || x >= (box.x + box.w) * perMm || y + 1 <= box.y * perMm || y >= (box.y + box.h) * perMm;
+		if (outside && p[i] !== WHITE) n++;
+	}
+	return n;
+}
+
+/** Separate patches of ink in a drawing; dots touching at a corner belong together. */
+function patches(shot: InPage.Shot): number {
+	const p = pixels(shot);
+	const seen = new Uint8Array(p.length);
+	let n = 0;
+	for (let i = 0; i < p.length; i++) {
+		if (p[i] === WHITE || seen[i]) continue;
+		n++;
+		seen[i] = 1;
+		for (const todo = [i]; todo.length; ) {
+			const at = todo.pop()!;
+			const x = at % shot.width;
+			for (let dx = -1; dx <= 1; dx++) {
+				if (x + dx < 0 || x + dx >= shot.width) continue;
+				for (const next of [at + dx - shot.width, at + dx, at + dx + shot.width]) {
+					if (next < 0 || next >= p.length || seen[next] || p[next] === WHITE) continue;
+					seen[next] = 1;
+					todo.push(next);
+				}
+			}
+		}
+	}
 	return n;
 }
 
@@ -282,6 +320,60 @@ async function run(chrome: Chrome, url: string) {
 		}
 		check(name.padEnd(38), !wrong.length, wrong.join('; ') || `${images.length} of ${images.length} in dots and smooth`);
 	}
+
+	/** The dots of one element alone on the label of a case, black on white; or why it wasn't drawn. */
+	const drawAlone = async (name: string, el: TemplateFile['elements'][number]): Promise<InPage.Shot | string> => {
+		const { file, text, page } = exported.get(name)!;
+		const alone = await attempt(call(page, 'importOne', JSON.stringify({ ...JSON.parse(text), elements: [{ ...el, invert: undefined }] }), file));
+		return alone instanceof Error ? alone.message : 'stuck' in alone ? 'the stage never drew it' : alone.dots;
+	};
+
+	console.log('\nTilted and curved text fitted to its box, which must not reach outside it');
+	for (const name of usable) {
+		const data = JSON.parse(exported.get(name)!.text) as TemplateFile;
+		const shaped = data.elements.filter((el) => el.type === 'text' && el.fit && (el.tilt || el.path));
+		if (!shaped.length) continue;
+		const wrong: string[] = [];
+		for (const el of shaped) {
+			// Alone, so that all the ink on the label is this text's.
+			const dots = await drawAlone(name, el);
+			if (typeof dots === 'string') {
+				wrong.push(`"${el.text}" wasn't drawn (${dots})`);
+				continue;
+			}
+			const outside = inkOutside(dots, DOTS_PER_MM, el);
+			if (outside) wrong.push(`"${el.text}" has ${outside} dots outside its box`);
+			if (!inkIn(dots, DOTS_PER_MM, el)) wrong.push(`"${el.text}" has no ink`);
+		}
+		check(name.padEnd(38), !wrong.length, wrong.join('; ') || `${shaped.length} of ${shaped.length} inside`);
+	}
+
+	// Nor can it see these two: text smaller than it could be, and letters torn apart by the curve.
+	if (usable.includes(LIMITS)) {
+		const [, wrapped, hebrew] = (JSON.parse(exported.get(LIMITS)!.text) as TemplateFile).elements;
+		const ours = await drawAlone(LIMITS, wrapped);
+		const byHand = await drawAlone(LIMITS, { ...wrapped, text: 'Steep\nwords that\nwrap' });
+		if (typeof ours === 'string' || typeof byHand === 'string') check('tilted text is broken where it gets largest', false, 'not drawn');
+		else {
+			const [a, b] = [ours, byHand].map((s) => inkIn(s, DOTS_PER_MM, wrapped));
+			check('tilted text is broken where it gets largest', a >= b * 0.98, `${a} dots of ink, ${b} with the best breaks typed in`);
+		}
+		const word = await drawAlone(LIMITS, hebrew);
+		const parts = typeof word === 'string' ? 0 : patches(word);
+		check('letters on a tight curve stay whole', parts === 4, `${parts} patches of ink for 4 Hebrew letters`);
+	} else check(LIMITS, false, 'not drawn');
+
+	// Nor this: both sides are drawn alike when neither has loaded all of a font.
+	console.log('\nText drawn before anything else has loaded its fonts, which must look as it does later');
+	if (exported.has(NO_LATIN)) {
+		const { text } = exported.get(NO_LATIN)!;
+		const page = await openApp(chrome, url);
+		const differ = await call(page, 'fontDiffs', text);
+		await page.close();
+		const { elements } = JSON.parse(text) as TemplateFile;
+		const wrong = differ.flatMap((n, i) => (n ? [`${elements[i].type} in ${elements[i].font}: ${n} dots differ`] : []));
+		check(NO_LATIN.padEnd(38), !wrong.length && differ.length > 0, wrong.join('; ') || `${differ.length} of ${differ.length} the same`);
+	} else check(NO_LATIN, false, 'not exported');
 
 	// The round trip can't see this one: a picture drawn as another one is drawn so on both sides.
 	console.log('\nPictures whose data is alike at both ends, which must not be drawn as each other');
