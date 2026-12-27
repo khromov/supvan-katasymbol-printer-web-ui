@@ -16,6 +16,18 @@ export interface TemplateFile {
  */
 export const LOOKALIKES = 'two pictures alike at both ends';
 
+/**
+ * Name of the case whose text has no Latin letters. Fonts load by character range, so in a new browser
+ * its Hebrew and Chinese, which the fonts lack, load nothing of the font that their lines are placed by.
+ */
+export const NO_LATIN = 'text without Latin letters';
+
+/**
+ * Name of the case with tilted and curved text that once went wrong. The test looks at its second
+ * element (wrapped by the app) and its third (one Hebrew word) more closely.
+ */
+export const LIMITS = 'text, tilted and bent at the limits';
+
 export interface Loss {
 	/** Case whose file is damaged. */
 	name: string;
@@ -57,6 +69,15 @@ export const LOSSES: Loss[] = [
 	lose('text with emoji', 'text', 'emojiGamma'),
 	{ name: 'text with emoji', what: 'text: ditherEmoji lost', damage: (f) => void delete f.elements[1].ditherEmoji },
 	{ name: 'text with emoji', what: 'text: emojiOutline lost', damage: (f) => void delete f.elements[2].emojiOutline },
+	lose('text, tilted and bent', 'text', 'tilt'),
+	lose('text, tilted and bent', 'text', 'path'),
+	lose('text, tilted and bent', 'text', 'bend'),
+	// Without line spacing, wrapping tilted text once never ended.
+	lose(LIMITS, 'text', 'lineHeight', 0),
+	lose('text around a round label', 'text', 'path'),
+	lose('text around a round label', 'text', 'ringSide'),
+	lose('text around a round label', 'text', 'ringAngle'),
+	lose('text around a round label', 'text', 'ringSpan'),
 	lose('icons', 'icon', 'strokeWidth', 2),
 	lose('shapes', 'shape', 'fill'),
 	lose('shapes', 'shape', 'radius', 0),

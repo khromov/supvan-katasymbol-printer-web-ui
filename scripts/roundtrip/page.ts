@@ -3,7 +3,8 @@
  * stores and reads the pixels off the stage's own canvas.
  */
 import { flushSync } from 'svelte';
-import { editor } from '../../src/lib/stores/editor.svelte';
+import { renderBitmap } from '../../src/lib/design/render';
+import { editor, type LabelDesign } from '../../src/lib/stores/editor.svelte';
 import { templates } from '../../src/lib/stores/templates.svelte';
 import { CASES } from './cases';
 
@@ -110,6 +111,22 @@ export async function exportCase(name: string): Promise<Views | Stuck> {
 }
 
 export const exportAll = () => templates.exportAll();
+
+/**
+ * Print every element of an exported design, then again with all fonts loaded: how many dots of each
+ * differ. In a page that has drawn nothing else yet, the first print has only the fonts it asked for.
+ */
+export async function fontDiffs(json: string): Promise<number[]> {
+	const { label, elements }: LabelDesign = JSON.parse(json);
+	const print = async () => {
+		const out: Uint8Array[] = [];
+		for (const el of elements) out.push((await renderBitmap({ elements: [el] }, label.lengthMm, label.widthMm, label.lengthMm * 8, label.widthMm * 8, 8)).data);
+		return out;
+	};
+	const first = await print();
+	await Promise.all([...document.fonts].map((f) => f.load()));
+	return (await print()).map((dots, i) => dots.reduce((n, v, j) => n + (v !== first[i][j] ? 1 : 0), 0));
+}
 
 async function importText(json: string, fileName: string) {
 	await templates.importFile(new File([json], fileName, { type: 'application/json' }));

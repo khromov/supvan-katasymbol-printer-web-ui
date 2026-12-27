@@ -3,7 +3,11 @@
 	import Icon from './Icon.svelte';
 	import IconPicker from './IconPicker.svelte';
 	import { editor } from '../stores/editor.svelte';
-	import { makeIcon, makeImage, makeQr, makeShape, makeTable, makeText, placeFree, type DesignElement } from '../design/model';
+	import { makeIcon, makeImage, makeQr, makeRingText, makeShape, makeTable, makeText, placeFree, type DesignElement } from '../design/model';
+
+	/** A letter on top of a curve; Lucide has no icon for text on a path. */
+	const RING_TEXT =
+		'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5V3h8v2"/><path d="M12 3v8"/><path d="M3 21a9 6 0 0 1 18 0"/></svg>';
 
 	let picker = $state<IconPicker>();
 	let fileInput: HTMLInputElement;
@@ -62,6 +66,9 @@
 		<div class="adds">
 			<button class="add" onclick={() => addFree(makeText(W, H), true)}>
 				<Icon svg={Type} size={18} /><span>Text</span>
+			</button>
+			<button class="add" onclick={() => editor.add(makeRingText(W, H, editor.view.padding), true)} title="Text around an ellipse, e.g. along the edge of a round label">
+				<Icon svg={RING_TEXT} size={18} /><span>Ellipse text</span>
 			</button>
 			<button class="add" onclick={() => editor.add(makeShape(W, H, 'rect'))}>
 				<Icon svg={Square} size={18} /><span>Box</span>

@@ -5,7 +5,7 @@
 	import { editor } from '../stores/editor.svelte';
 	import { printer } from '../stores/printer.svelte';
 	import { templates } from '../stores/templates.svelte';
-	import { bitmapToCanvas, prepareAssets, renderBitmap, renderDesign } from '../design/render';
+	import { bitmapToCanvas, isOnText, prepareAssets, renderBitmap, renderDesign } from '../design/render';
 	import { labelShape } from '../catalog';
 	import { cellAt, contentSize, tableEdges, type DesignElement, type TableElement } from '../design/model';
 	import type { LabelSpec } from '../printer/types';
@@ -184,6 +184,27 @@
 		const xs = tableEdges(el.colWidths, box.w);
 		const ys = tableEdges(el.rowHeights, box.h);
 		return { x: xs[hit.c], y: ys[hit.r], w: xs[hit.c + hit.cs] - xs[hit.c], h: ys[hit.r + hit.rs] - ys[hit.r] };
+	}
+
+	/**
+	 * The element a press on `el`'s box is for. Text round an ellipse leaves most of its box empty,
+	 * often with other elements in the middle or a second text along the other side, so a press beside
+	 * the text goes to what is under it there, if anything.
+	 */
+	function pressed(e: PointerEvent, el: DesignElement): DesignElement {
+		const rect = paper.getBoundingClientRect();
+		const x = (e.clientX - rect.left) / scale;
+		const y = (e.clientY - rect.top) / scale;
+		const hit = (o: DesignElement) => {
+			if (x < o.x || x > o.x + o.w || y < o.y || y > o.y + o.h) return false;
+			// White on black covers its whole box, and empty text has nothing else to press.
+			if (o.type !== 'text' || o.path !== 'ellipse' || o.invert || !o.text.trim()) return true;
+			const box = contentSize(o);
+			const p = toLocal(x - (o.x + o.w / 2), y - (o.y + o.h / 2), o.rotation);
+			return isOnText(o, p.x + box.w / 2, p.y + box.h / 2, 1);
+		};
+		const below = editor.elements.slice(0, editor.elements.indexOf(el) + 1).reverse();
+		return below.find(hit) ?? el;
 	}
 
 	const keepsAspect = (el: DesignElement) => el.type === 'icon' || el.type === 'qr' || el.type === 'image';
@@ -412,8 +433,8 @@
 						style:top="{el.y * scale}px"
 						style:width="{el.w * scale}px"
 						style:height="{el.h * scale}px"
-						onpointerdown={(e) => startDrag(e, el, 'move')}
-						ondblclick={() => el.type === 'text' && editor.focusRequest++}
+						onpointerdown={(e) => startDrag(e, pressed(e, el), 'move')}
+						ondblclick={() => editor.selected?.type === 'text' && editor.focusRequest++}
 						role="button"
 						tabindex="-1"
 						aria-label="{el.type} element"

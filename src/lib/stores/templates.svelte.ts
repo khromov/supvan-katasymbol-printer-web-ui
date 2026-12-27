@@ -49,7 +49,9 @@ function isElement(el: unknown): el is DesignElement {
 			return (
 				isStr(el.text) && isStr(el.font) && isNum(el.size) && isBool(el.bold) && isBool(el.italic) && opt(el.underline, isBool) &&
 				isAlign(el.align) && isValign(el.valign) && isBool(el.fit) && isNum(el.lineHeight) &&
-				opt(el.ditherEmoji, isBool) && opt(el.emojiGamma, isNum) && opt(el.emojiOutline, isBool)
+				opt(el.ditherEmoji, isBool) && opt(el.emojiGamma, isNum) && opt(el.emojiOutline, isBool) &&
+				opt(el.path, (v) => v === 'arc' || v === 'ellipse') && opt(el.ringSide, (v) => v === 'top' || v === 'bottom') &&
+				opt(el.tilt, isNum) && opt(el.bend, isNum) && opt(el.ringAngle, isNum) && opt(el.ringSpan, isNum)
 			);
 		case 'icon':
 			return isStr(el.name) && isNum(el.strokeWidth);

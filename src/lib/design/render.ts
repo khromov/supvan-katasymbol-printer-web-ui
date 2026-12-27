@@ -1,7 +1,8 @@
 import qrcode from 'qrcode-generator';
 import type { Bitmap } from '../printer/types';
+import { hitsText, isShaped, shapeText } from './curve';
 import { drawIcon, loadIcons } from './icons';
-import { PT_TO_MM, tableCells, tableEdges, type Design, type DesignElement, type ImageElement, type TableElement, type TextElement } from './model';
+import { PT_TO_MM, contentSize, tableCells, tableEdges, type Design, type DesignElement, type ImageElement, type TableElement, type TextElement } from './model';
 
 const images = new Map<string, HTMLImageElement>();
 
@@ -28,8 +29,10 @@ const fontSpec = (el: Pick<TextElement, 'font' | 'bold'> & { italic?: boolean },
 export async function prepareAssets(design: Design): Promise<void> {
 	const jobs: Promise<unknown>[] = [];
 	for (const el of design.elements) {
-		if (el.type === 'text') jobs.push(document.fonts.load(fontSpec(el, 20), el.text || 'A'));
-		else if (el.type === 'table') jobs.push(document.fonts.load(fontSpec(el, 20), el.cells.flat().map((c) => c.text).join('') || 'A'));
+		// Lines are placed by the font's "Hg" whatever they say (verticalLayout; curve.ts goes by the
+		// "H"). Fonts load by character range, so text the font lacks, e.g. Hebrew, wouldn't load it.
+		if (el.type === 'text') jobs.push(document.fonts.load(fontSpec(el, 20), `Hg${el.text}`));
+		else if (el.type === 'table') jobs.push(document.fonts.load(fontSpec(el, 20), `Hg${el.cells.flat().map((c) => c.text).join('')}`));
 		else if (el.type === 'icon') jobs.push(loadIcons());
 		else if (el.type === 'image') jobs.push(loadImage(el.src).catch(() => {}));
 	}
@@ -152,8 +155,60 @@ function emojiRuns(line: string): { text: string; emoji: boolean }[] {
 	return out;
 }
 
+/** Draws a run of text at a pen position, its emoji to `tone` when given. Returns true if it drew any there. */
+function fillRuns(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, tone?: CanvasRenderingContext2D) {
+	if (!tone || !EMOJI.test(text)) {
+		ctx.fillText(text, x, y);
+		return false;
+	}
+	let drewTone = false;
+	for (const run of emojiRuns(text)) {
+		(run.emoji ? tone : ctx).fillText(run.text, x, y);
+		x += ctx.measureText(run.text).width;
+		drewTone ||= run.emoji;
+	}
+	return drewTone;
+}
+
+const textTools = { setFont: (ctx: CanvasRenderingContext2D, el: TextElement, px: number) => void (ctx.font = fontSpec(el, px)), wrap };
+
+/** Tilted and curved text, see curve.ts. */
+function drawShapedText(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: number, scale: number, ink: string, tone?: CanvasRenderingContext2D) {
+	const { px, pieces, underlines } = shapeText(ctx, el, w, h, scale, textTools);
+	const layers = tone ? [ctx, tone] : [ctx];
+	for (const c of layers) {
+		c.font = fontSpec(el, px);
+		c.fillStyle = ink;
+		c.textBaseline = 'alphabetic';
+	}
+	let drewTone = false;
+	for (const p of pieces) {
+		for (const c of layers) {
+			c.save();
+			if (p.clip) {
+				c.beginPath();
+				for (const [x, y] of p.clip) c.lineTo(x, y);
+				c.clip();
+			}
+			c.translate(p.x, p.y);
+			c.rotate(p.angle);
+		}
+		if (fillRuns(ctx, p.text, 0, 0, tone)) drewTone = true;
+		for (const c of layers) c.restore();
+	}
+	ctx.strokeStyle = ink;
+	for (const { points, thickness } of underlines) {
+		ctx.lineWidth = thickness;
+		ctx.beginPath();
+		for (const [x, y] of points) ctx.lineTo(x, y);
+		ctx.stroke();
+	}
+	return drewTone;
+}
+
 /** Draws text; emoji go to `tone` (when given) so they can be dithered. Returns true if it drew any. */
 function drawText(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: number, scale: number, ink: string, tone?: CanvasRenderingContext2D) {
+	if (isShaped(el)) return drawShapedText(ctx, el, w, h, scale, ink, tone);
 	const { lines, px, lineH } = layoutText(ctx, el, w, h, scale);
 	ctx.font = fontSpec(el, px);
 	ctx.fillStyle = ink;
@@ -169,14 +224,7 @@ function drawText(ctx: CanvasRenderingContext2D, el: TextElement, w: number, h: 
 		// Align by ink, so overhanging glyphs stay inside the box and script fonts center visually.
 		const inkX = inkExtent(ctx, line);
 		const x = el.align === 'left' ? inkX.left : el.align === 'right' ? w - inkX.right : (w - inkX.width) / 2 + inkX.left;
-		if (tone && EMOJI.test(line)) {
-			let cx = x;
-			for (const run of emojiRuns(line)) {
-				(run.emoji ? tone : ctx).fillText(run.text, cx, y);
-				cx += ctx.measureText(run.text).width;
-				drewTone ||= run.emoji;
-			}
-		} else ctx.fillText(line, x, y);
+		if (fillRuns(ctx, line, x, y, tone)) drewTone = true;
 		if (el.underline && line) {
 			const t = Math.max(1, px * 0.07);
 			ctx.fillRect(x - inkX.left, y + px * 0.12, inkX.width, t);
@@ -350,7 +398,8 @@ let measureCtx: CanvasRenderingContext2D | null = null;
 
 /**
  * Font size (mm) a fitted text element gets in its box, as drawn at `dpmm`; 0 for other elements
- * and empty text. For sizing a label around its text; fonts must be loaded (prepareAssets).
+ * and empty text. For sizing a label around its text, which is straight; fonts must be loaded
+ * (prepareAssets).
  */
 export function fittedTextSize(el: DesignElement, dpmm: number): number {
 	if (el.type !== 'text' || !el.fit || !el.text.trim()) return 0;
@@ -373,6 +422,17 @@ export function fittedTextWidth(el: DesignElement, dpmm: number): number {
 	const { lines, px } = layoutText(ctx, el, (quarter ? el.h : el.w) * dpmm, (quarter ? el.w : el.h) * dpmm, dpmm);
 	ctx.font = fontSpec(el, px);
 	return Math.max(0, ...lines.map((l) => Math.max(inkExtent(ctx, l).width, ctx.measureText(l).width))) / dpmm;
+}
+
+/**
+ * Whether a point is on an element's text, give or take `slack`: in mm, from the top left of the
+ * element's unrotated box. Fonts must be loaded (prepareAssets).
+ */
+export function isOnText(el: TextElement, x: number, y: number, slack: number): boolean {
+	const scale = 8;
+	measureCtx ??= document.createElement('canvas').getContext('2d')!;
+	const { w, h } = contentSize(el);
+	return hitsText(shapeText(measureCtx, el, w * scale, h * scale, scale, textTools), x * scale, y * scale, slack * scale);
 }
 
 function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: number, tone?: CanvasRenderingContext2D): boolean {

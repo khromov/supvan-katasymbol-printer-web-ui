@@ -23,7 +23,7 @@ import {
 import { prepareAssets } from '../../src/lib/design/render';
 import { editor } from '../../src/lib/stores/editor.svelte';
 import type { LabelSpec } from '../../src/lib/printer/types';
-import { LOOKALIKES } from './losses';
+import { LIMITS, LOOKALIKES, NO_LATIN } from './losses';
 
 export interface Case {
 	name: string;
@@ -149,12 +149,55 @@ export const CASES: Case[] = [
 		}
 	},
 	{
+		name: NO_LATIN,
+		async build() {
+			await start('5512');
+			text('שלום', [3.119, 2.713, 43.3, 14.1], { font: 'Merriweather' });
+			text('Привет', [3.377, 19.219, 42.9, 13.7], { font: 'Caveat', valign: 'top' });
+			text('Склад', [3.613, 35.377, 41.7, 9.3], { font: 'Roboto Condensed', fit: false, size: 17, valign: 'bottom' });
+			table([[cell('שלום'), cell('עולם', 'right')], [cell('温度', 'center'), cell('湿度')]], [3.219, 47.713, 43.1, 21.9], { font: 'Roboto Mono', size: 13 });
+		}
+	},
+	{
 		name: 'text with emoji',
 		async build() {
 			await start('5497');
 			text('Fragile 🍎🌻', [2.319, 2.177, 35.7, 11.3]);
 			text('🍎 🐸 no dither', [2.777, 14.619, 34.9, 6.9], { ditherEmoji: false });
 			text('🍋 dark 🐟', [3.071, 21.913, 34.1, 7.1], { emojiGamma: 2.2, emojiOutline: false });
+		}
+	},
+	{
+		name: 'text, tilted and bent',
+		async build() {
+			await start('5512');
+			text('Tilted 🍎 box', [2.377, 2.219, 45.1, 17.3], { tilt: -12.5 });
+			text('Steep words that wrap', [3.119, 21.377, 14.7, 24.3], { tilt: 62, rotation: 90, align: 'left', valign: 'top', font: 'Roboto Condensed' });
+			text('Upside down', [19.613, 21.913, 27.7, 7.1], { tilt: 180, fit: false, size: 11 });
+			text('Bent upwards gÅ', [19.219, 31.377, 28.3, 14.9], { path: 'arc', bend: 140, font: 'Caveat' });
+			text('Bent down\nin two lines', [2.613, 48.133, 44.9, 17.7], { path: 'arc', bend: -75, underline: true, align: 'right' });
+			text('Bent white 🐸', [3.377, 67.219, 43.7, 11.3], { path: 'arc', tilt: 6, invert: true, italic: true });
+		}
+	},
+	{
+		name: LIMITS,
+		async build() {
+			await start('5560');
+			// The first word alone is too long for the box.
+			text('Extraordinarily fine print', [2.377, 1.619, 21.3, 21.7], { tilt: 25, fit: false, size: 12, lineHeight: 1.3 });
+			text('Steep words that wrap', [43.219, 1.713, 32.1, 19.7], { tilt: 45, font: 'Roboto Condensed' });
+			text('שלום', [79.133, 1.619, 30, 21], { path: 'arc', bend: -180 });
+			// Letters wide enough that moving them in from the edge moves them out at a side.
+			text('██████████', [10.377, 1.619, 98.89, 46.16], { path: 'ellipse', ringSide: 'bottom', ringAngle: 103.9, ringSpan: 266, align: 'left', font: 'Merriweather', underline: true, lineHeight: 1.86 });
+		}
+	},
+	{
+		name: 'text around a round label',
+		async build() {
+			await start('5472');
+			text('Around the top 🌻', [1.619, 1.713, 48.7, 48.7], { path: 'ellipse', ringAngle: -15, ringSpan: 220 });
+			text('Along the bottom', [1.619, 1.713, 48.7, 48.7], { path: 'ellipse', ringSide: 'bottom', fit: false, size: 11.5, font: 'Merriweather' });
+			text('Starts on the right, all the way round', [12.377, 14.133, 27.3, 22.9], { path: 'ellipse', align: 'left', ringAngle: 90, ringSpan: 350, rotation: 270 });
 		}
 	},
 	{

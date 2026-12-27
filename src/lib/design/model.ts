@@ -54,6 +54,21 @@ export interface TextElement extends Base {
 	emojiGamma?: number;
 	/** Outline dithered emoji with a 1-dot edge so light ones stay readable (default on). */
 	emojiOutline?: boolean;
+	/**
+	 * Turn the text inside its box by this many degrees clockwise, on top of `rotation`. The box
+	 * itself stays upright. Not used on an ellipse.
+	 */
+	tilt?: number;
+	/** What the text runs along; a straight line when absent. Curved text only breaks at newlines. */
+	path?: 'arc' | 'ellipse';
+	/** Arc: degrees the longest line bends through, up (positive) or down (default DEFAULT_BEND). */
+	bend?: number;
+	/** Ellipse (it fills the box): text along its top, or along its bottom; both read upright (default top). */
+	ringSide?: 'top' | 'bottom';
+	/** Ellipse: where `align` puts the text, in degrees along the reading direction from the middle of its side (default 0). */
+	ringAngle?: number;
+	/** Ellipse with `fit`: how far round the text may reach, in degrees (default DEFAULT_RING_SPAN). */
+	ringSpan?: number;
 }
 
 export interface IconElement extends Base {
@@ -124,6 +139,9 @@ export interface Design {
 
 export const PT_TO_MM = 25.4 / 72;
 
+export const DEFAULT_BEND = 90;
+export const DEFAULT_RING_SPAN = 180;
+
 export const FONTS: { family: string; label: string; weights: number[] }[] = [
 	{ family: 'Inter', label: 'Inter', weights: [400, 700] },
 	{ family: 'Roboto Condensed', label: 'Roboto Condensed', weights: [400, 700] },
@@ -161,6 +179,16 @@ export function makeText(labelW: number, labelH: number, text = 'Label text'): T
 		fit: true,
 		lineHeight: 1.15
 	};
+}
+
+/**
+ * Text around an ellipse that fills the label inside its padding. On a round label that follows the
+ * edge: the padding of round catalog labels is what makes their safe area as wide as it is high.
+ */
+export function makeRingText(labelW: number, labelH: number, padding: { top: number; bottom: number; left: number; right: number }, text = 'Text around the edge'): TextElement {
+	const x = Math.max(1, padding.left);
+	const y = Math.max(1, padding.top);
+	return { ...makeText(labelW, labelH, text), x, y, w: labelW - x - Math.max(1, padding.right), h: labelH - y - Math.max(1, padding.bottom), path: 'ellipse' };
 }
 
 export function makeIcon(labelW: number, labelH: number, name: string): IconElement {

@@ -8,8 +8,8 @@
 
 Design and print labels on Katasymbol / Supvan label printers straight from the browser, over USB or Bluetooth.
 A web replacement for the KatasymbolEditor desktop app: add text, icons (all ~1,850 Lucide icons,
-searchable), QR codes, shapes, images and tables, edit the label in portrait or landscape, see
-exactly which dots will print, and print. Designs can be saved as named templates in the browser
+searchable), QR codes, shapes, images and tables, tilt text or run it along an arc or around an
+ellipse, edit the label in portrait or landscape, see exactly which dots will print, and print. Designs can be saved as named templates in the browser
 (**Templates** in the header) and exported to / imported from `.json` files.
 
 ```sh
@@ -19,6 +19,20 @@ npm run dev        # https://localhost:5173 (self-signed, also on the LAN), open
 
 Click **Connect printer** and pick the SUPVAN "USB Device". After the first time the app reconnects
 automatically. The printer's loaded label is detected (T50/T80 and G series) and the design follows it.
+
+### Tilted and curved text
+
+Select a text element to set how it runs, under **Shape**:
+
+- **Straight**, tilted by any angle with **Tilt**. The box stays upright and the text turns inside it,
+  so give steep text a taller box.
+- **Arc**: **Bend** curves the text up or down, to half a circle at most. It can be tilted too.
+- **Ellipse**: text around an ellipse that fills the box, along its top or its bottom, both readable
+  the right way up. **Position** moves it round; the alignment buttons choose whether it starts, is
+  centred or ends there. With "Fit text to box", **Reaches around** sets how far it may go.
+  **Ellipse text** in the Add panel makes one that follows the edge of a round label.
+
+Text on an arc or ellipse only breaks where you press Enter; each line gets its own curve.
 
 ## Connecting your printer
 
