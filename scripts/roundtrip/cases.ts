@@ -4,7 +4,9 @@
  * rounding step added to export or import shows up.
  */
 import { loadCatalog, withTapeLength } from '../../src/lib/catalog';
+import type { BarcodeFormat } from '../../src/lib/design/barcode';
 import {
+	makeBarcode,
 	makeIcon,
 	makeImage,
 	makeQr,
@@ -46,6 +48,9 @@ const text = (value: string, box: Box, patch: Partial<TextElement> = {}) => edit
 const icon = (name: string, box: Box, patch: Partial<DesignElement> = {}) => editor.add({ ...makeIcon(W(), H(), name), ...at(box), ...patch } as DesignElement);
 const shape = (kind: ShapeElement['shape'], box: Box, patch: Partial<ShapeElement> = {}) => editor.add({ ...makeShape(W(), H(), kind), ...at(box), ...patch });
 const qr = (value: string, box: Box, patch: Partial<DesignElement> = {}) => editor.add({ ...makeQr(W(), H(), value), ...at(box), ...patch } as DesignElement);
+
+const barcode = (format: BarcodeFormat, value: string, box: Box, patch: Partial<DesignElement> = {}) =>
+	editor.add({ ...makeBarcode(W(), H(), format), ...at(box), value, ...patch } as DesignElement);
 
 /** Add an image and wait until it has loaded: people add them one at a time, seeing each appear. */
 async function image(src: string, box: Box, patch: Partial<ImageElement> = {}) {
@@ -188,6 +193,30 @@ export const CASES: Case[] = [
 			await start('5497');
 			qr('https://example.com', [2.377, 3.119, 16.7, 16.7]);
 			qr('WIFI:T:WPA;S:Guest network;P:correct horse battery staple;;', [20.219, 8.613, 18.1, 18.1]);
+		}
+	},
+	{
+		name: 'barcodes',
+		async build() {
+			await start('5512');
+			barcode('code128', 'SN-0042/a', [2.377, 2.619, 45.1, 9.3]);
+			barcode('ean13', '4006381333931', [2.713, 13.219, 30.7, 11.3]);
+			barcode('ean8', '9638507', [2.133, 26.119, 21.9, 8.7]);
+			barcode('upca', '036000291452', [3.377, 36.613, 31.1, 9.9]);
+			barcode('code39', 'SHELF 7', [2.619, 48.127, 45.3, 8.1], { showText: false } as Partial<DesignElement>);
+			barcode('itf', '003141592653', [2.919, 58.377, 26.3, 7.7]);
+			barcode('itf14', '15400141288763', [2.219, 68.133, 38.7, 9.1]);
+			barcode('codabar', 'A40156B', [30.377, 57.619, 17.9, 8.3]);
+		}
+	},
+	{
+		name: 'barcodes, turned and inverted',
+		async build() {
+			await start('5512');
+			barcode('ean13', '978014300723', [2.377, 2.619, 11.3, 30.7], { rotation: 90 });
+			barcode('code128', 'inverted', [16.713, 3.133, 30.9, 9.7], { invert: true });
+			barcode('upca', '72527273070', [16.219, 15.377, 31.7, 10.1], { rotation: 180 });
+			barcode('code39', 'TURN', [36.133, 28.619, 10.7, 33.3], { rotation: 270 });
 		}
 	},
 	{

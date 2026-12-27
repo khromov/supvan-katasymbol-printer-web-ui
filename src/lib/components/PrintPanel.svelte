@@ -8,7 +8,7 @@
 	import { renderBitmap, bitmapToCanvas } from '../design/render';
 	import { familyOptions } from '../printer/options';
 	import { fromBitmap, rotate, toBitmap } from '../printer/bitmap';
-	import type { DesignElement } from '../design/model';
+	import { barcodeError, type DesignElement } from '../design/model';
 	import type { LabelSpec } from '../printer/types';
 
 	let rendering = $state(false);
@@ -92,6 +92,7 @@
 	const offsetY = $derived(clampOffset(editor.offsetY));
 	const offsetMm = (v: number) => ((v * opts.offset.dots) / printer.dpmm).toFixed(1);
 	const warnings = $derived(printer.status?.warnings ?? []);
+	const badBarcodes = $derived(editor.elements.filter((el) => barcodeError(el, printer.dpmm)).length);
 </script>
 
 <section class="block">
@@ -135,6 +136,9 @@
 	{#each warnings as msg (msg)}
 		<div class="note warn"><Icon svg={TriangleAlert} size={15} /> {msg}</div>
 	{/each}
+	{#if badBarcodes}
+		<div class="note warn"><Icon svg={TriangleAlert} size={15} /> {badBarcodes === 1 ? 'A barcode has a problem' : `${badBarcodes} barcodes have a problem`} and won't be printed.</div>
+	{/if}
 	{#if printer.error && printer.connected}
 		<div class="note err"><Icon svg={CircleAlert} size={15} /> {printer.error}</div>
 	{/if}

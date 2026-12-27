@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Maximize, Minus, Plus, Redo2, Undo2, Grid3x3, Sparkles, RectangleHorizontal, RectangleVertical } from 'lucide-static';
+	import { Maximize, Minus, Plus, Redo2, TriangleAlert, Undo2, Grid3x3, Sparkles, RectangleHorizontal, RectangleVertical } from 'lucide-static';
 	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
@@ -7,7 +7,7 @@
 	import { templates } from '../stores/templates.svelte';
 	import { bitmapToCanvas, prepareAssets, renderBitmap, renderDesign } from '../design/render';
 	import { labelShape } from '../catalog';
-	import { cellAt, contentSize, tableEdges, type DesignElement, type TableElement } from '../design/model';
+	import { barcodeError, cellAt, contentSize, tableEdges, type DesignElement, type TableElement } from '../design/model';
 	import type { LabelSpec } from '../printer/types';
 
 	type Mode = 'dots' | 'smooth';
@@ -76,7 +76,7 @@
 				const dpr = Math.min(3, window.devicePixelRatio || 1);
 				canvas.width = Math.round(label.lengthMm * s * dpr);
 				canvas.height = Math.round(label.widthMm * s * dpr);
-				renderDesign(canvas.getContext('2d')!, design, label.lengthMm, label.widthMm, s * dpr);
+				renderDesign(canvas.getContext('2d')!, design, label.lengthMm, label.widthMm, s * dpr, dpmm);
 			}
 		});
 	});
@@ -405,8 +405,10 @@
 
 			<div class="overlay" onpointermove={onMove} onpointerup={endDrag} onpointercancel={endDrag}>
 				{#each editor.elements as el (el.id)}
+					{@const broken = barcodeError(el, printer.dpmm)}
 					<div
 						class="box"
+						class:broken
 						class:selected={el.id === editor.selectedId}
 						style:left="{el.x * scale}px"
 						style:top="{el.y * scale}px"
@@ -417,7 +419,12 @@
 						role="button"
 						tabindex="-1"
 						aria-label="{el.type} element"
+						title={broken}
 					>
+						{#if broken}
+							<!-- Only on screen: nothing of it is printed. -->
+							<div class="broken-note"><Icon svg={TriangleAlert} size={16} /><span>{broken}</span></div>
+						{/if}
 						{#if el.id === editor.selectedId}
 							{#if el.type === 'table'}
 								{@const box = contentSize(el)}
@@ -585,6 +592,27 @@
 
 	.box:hover {
 		outline-color: color-mix(in oklab, var(--select), transparent 40%);
+	}
+
+	.box.broken {
+		outline-color: #c2362b;
+	}
+
+	.broken-note {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding: 2px 6px;
+		overflow: hidden;
+		/* The same in the dark theme: it lies on the label, which stays white. */
+		background: #fbe5e2;
+		color: #c2362b;
+		font-size: 12px;
+		line-height: 1.3;
+		pointer-events: none;
 	}
 
 	.box.selected {

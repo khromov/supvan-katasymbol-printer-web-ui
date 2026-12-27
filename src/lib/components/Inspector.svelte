@@ -2,19 +2,21 @@
 	import {
 		AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
 		ArrowDownToLine, ArrowUpToLine, Bold, Contrast, Copy, Italic, RotateCw, Trash2, Underline, Replace, Circle,
-		Image, Minus, QrCode, Square, Type, Shapes, Table, TableCellsMerge, TableCellsSplit, ArrowRight, ArrowDown
+		Barcode, CircleAlert, Image, Info, Minus, QrCode, TriangleAlert, Square, Type, Shapes, Table, TableCellsMerge, TableCellsSplit, ArrowRight, ArrowDown
 	} from 'lucide-static';
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
+	import { printer } from '../stores/printer.svelte';
 	import {
 		FONTS, cellAt, contentSize, mergeCells, resizeTableGrid, splitCell, tableCells, tableEdges,
 		type DesignElement, type TableCell, type TableElement, type TextElement
 	} from '../design/model';
+	import { BARCODE_FORMATS, barcodeWarnings, barsExtent, isBarcodeFormat, layoutBarcode } from '../design/barcode';
 	import { iconSvg } from '../design/icons';
 	import { DEFAULT_EMOJI_GAMMA } from '../design/render';
 
 	const el = $derived(editor.selected);
-	let textArea = $state<HTMLTextAreaElement>();
+	let textArea = $state<HTMLTextAreaElement | HTMLInputElement>();
 	/** Only a new request focuses; the field remounting on selection (e.g. a paste) must not. */
 	let handledFocus = editor.focusRequest;
 
@@ -148,7 +150,34 @@
 		else set({ y: (editor.view.widthMm - el.h) / 2 });
 	}
 
-	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, image: Image, table: Table };
+	// ---- Bar codes ----
+	/** How the selected bar code comes out: its layout, or an error saying why it isn't printed. */
+	const barcode = $derived(el?.type === 'barcode' ? layoutBarcode(el, contentSize(el).w, printer.dpmm) : null);
+
+	/** Some of its bars are off the label or in a strip the printer leaves blank. */
+	const barcodeCut = $derived.by(() => {
+		if (!el || !barcode || 'error' in barcode) return false;
+		const box = contentSize(el);
+		const [a, b] = barsExtent(barcode, box.w, printer.dpmm);
+		const alongX = el.rotation === 0 || el.rotation === 180;
+		const flipped = el.rotation === 180 || el.rotation === 270;
+		const start = (alongX ? el.x : el.y) + (flipped ? box.w - b : a);
+		const dead = printer.unprintable(editor.view);
+		const margin = !dead ? 0 : dead.acrossX === alongX ? dead.mm : (dead.endMm ?? 0);
+		const length = alongX ? editor.view.lengthMm : editor.view.widthMm;
+		// Half a dot of play for the move onto the dot grid.
+		const play = 0.5 / printer.dpmm;
+		return start < margin - play || start + b - a > length - margin + play;
+	});
+
+	function setBarcodeFormat(format: string) {
+		if (el?.type !== 'barcode' || !isBarcodeFormat(format)) return;
+		// Content nobody has typed yet changes along, so that the new format starts with a valid code.
+		const untouched = el.value === BARCODE_FORMATS[el.format].sample;
+		set(untouched ? { format, value: BARCODE_FORMATS[format].sample } : { format });
+	}
+
+	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, barcode: Barcode, image: Image, table: Table };
 	const typeName = (e: DesignElement) =>
 		e.type === 'text'
 			? e.text.split('\n')[0] || 'Text'
@@ -158,9 +187,11 @@
 					? e.shape
 					: e.type === 'qr'
 						? 'QR code'
-						: e.type === 'table'
-							? `Table ${e.rowHeights.length} × ${e.colWidths.length}`
-							: 'Image';
+						: e.type === 'barcode'
+							? `Barcode ${e.value}`
+							: e.type === 'table'
+								? `Table ${e.rowHeights.length} × ${e.colWidths.length}`
+								: 'Image';
 </script>
 
 <section class="inspector">
@@ -290,6 +321,43 @@
 				<span>Content (URL or text)</span>
 				<textarea class="input" rows="2" bind:this={textArea} value={el.value} onfocus={() => editor.checkpoint()} oninput={(e) => live({ value: e.currentTarget.value })}></textarea>
 			</label>
+		{:else if el.type === 'barcode'}
+			{@const info = BARCODE_FORMATS[el.format]}
+			<label class="field">
+				<span>Format</span>
+				<select class="input" value={el.format} onchange={(e) => setBarcodeFormat(e.currentTarget.value)}>
+					{#each Object.entries(BARCODE_FORMATS) as [id, f] (id)}<option value={id}>{f.label}</option>{/each}
+				</select>
+			</label>
+			<label class="field">
+				<span>Content</span>
+				<input
+					class="input"
+					class:invalid={barcode && 'error' in barcode}
+					type="text"
+					inputmode={info.numeric ? 'numeric' : 'text'}
+					autocomplete="off"
+					spellcheck="false"
+					bind:this={textArea}
+					value={el.value}
+					onfocus={() => editor.checkpoint()}
+					oninput={(e) => live({ value: e.currentTarget.value })}
+					placeholder={info.sample}
+					aria-describedby="barcode-hint"
+				/>
+			</label>
+			<div class="notes" aria-live="polite">
+				<p class="muted small" id="barcode-hint">{info.hint}</p>
+				{#if barcode && 'error' in barcode}
+					<div class="note err"><Icon svg={CircleAlert} size={15} /><span>{barcode.error} The barcode won't be printed.</span></div>
+				{:else if barcode}
+					{#if barcode.note}<div class="note"><Icon svg={Info} size={15} /><span>{barcode.note}</span></div>{/if}
+					{#each barcodeWarnings(el, barcode, printer.dpmm, barcodeCut) as msg (msg)}
+						<div class="note warn"><Icon svg={TriangleAlert} size={15} /><span>{msg}</span></div>
+					{/each}
+				{/if}
+			</div>
+			<label class="check"><input type="checkbox" checked={el.showText} onchange={(e) => set({ showText: e.currentTarget.checked })} /> Show text under the bars</label>
 		{:else if el.type === 'table'}
 			{@const t = el as TableElement}
 			<!-- Two levels: the selected cell first, then settings for the whole table. -->
@@ -588,6 +656,43 @@
 		color: var(--muted);
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
+	}
+
+	.notes {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.note {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 8px 10px;
+		border-radius: 8px;
+		font-size: 13px;
+		line-height: 1.35;
+		overflow-wrap: anywhere;
+		background: var(--panel-2);
+		color: var(--muted);
+	}
+
+	.note.err {
+		background: var(--err-soft);
+		color: var(--err);
+	}
+
+	.note.warn {
+		background: var(--warn-soft);
+		color: var(--warn);
+	}
+
+	.input.invalid {
+		border-color: var(--err);
+	}
+
+	.small {
+		font-size: 12px;
 	}
 
 	.danger:hover:not(:disabled) {

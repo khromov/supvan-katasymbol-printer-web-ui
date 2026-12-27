@@ -8,7 +8,7 @@
 
 Design and print labels on Katasymbol / Supvan label printers straight from the browser, over USB or Bluetooth.
 A web replacement for the KatasymbolEditor desktop app: add text, icons (all ~1,850 Lucide icons,
-searchable), QR codes, shapes, images and tables, edit the label in portrait or landscape, see
+searchable), QR codes, barcodes, shapes, images and tables, edit the label in portrait or landscape, see
 exactly which dots will print, and print. Designs can be saved as named templates in the browser
 (**Templates** in the header) and exported to / imported from `.json` files.
 
@@ -210,6 +210,12 @@ SUPRINT Android app. Models listed only in SupvanEditor are not hardware-tested:
   The portrait/landscape toggle edits the label turned a quarter turn (remembered per label); the
   design is rendered in that frame and the bitmap is turned 90° back onto the label just before
   printing, so the printer drivers are unchanged.
+  Barcodes (`barcode.ts`: Code 128, EAN-13, EAN-8, UPC-A, Code 39, ITF, ITF-14 and Codabar) are encoded
+  by [JsBarcode](https://github.com/lindell/JsBarcode) and drawn here on whole dots, with every bar an
+  exact multiple of the thinnest one. Content the format can't hold, or a box too small for one dot per
+  bar, prints nothing and the editor says why. `npm run test:barcodes` renders every format at several
+  sizes, positions, print densities and all four rotations in headless Chrome and reads the dots back
+  with an unrelated decoder ([zxing-wasm](https://github.com/Sec-ant/zxing-wasm)).
   `npm run test:roundtrip` checks that templates survive export and import: it draws a set of designs
   (`scripts/roundtrip/cases.ts`) in headless Chrome, exports them, imports the files in a new browser
   profile and compares the editor's canvas pixel by pixel; then it damages the files on purpose to show

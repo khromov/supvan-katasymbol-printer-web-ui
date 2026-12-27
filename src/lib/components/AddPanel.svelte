@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { Circle, Image, Minus, QrCode, Square, Table, Type } from 'lucide-static';
+	import { Barcode, Circle, Image, Minus, QrCode, Square, Table, Type } from 'lucide-static';
 	import Icon from './Icon.svelte';
 	import IconPicker from './IconPicker.svelte';
 	import { editor } from '../stores/editor.svelte';
-	import { makeIcon, makeImage, makeQr, makeShape, makeTable, makeText, placeFree, type DesignElement } from '../design/model';
+	import { makeBarcode, makeIcon, makeImage, makeQr, makeShape, makeTable, makeText, placeFree, type DesignElement } from '../design/model';
 
 	let picker = $state<IconPicker>();
 	let fileInput: HTMLInputElement;
@@ -74,6 +74,9 @@
 			</button>
 			<button class="add" onclick={() => addFree(makeQr(W, H), true)}>
 				<Icon svg={QrCode} size={18} /><span>QR code</span>
+			</button>
+			<button class="add" onclick={() => addFree(makeBarcode(W, H), true)}>
+				<Icon svg={Barcode} size={18} /><span>Barcode</span>
 			</button>
 			<button class="add" onclick={() => fileInput.click()}>
 				<Icon svg={Image} size={18} /><span>Image</span>

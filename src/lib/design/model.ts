@@ -1,4 +1,5 @@
 /** Label design document. All geometry is in millimetres, origin at the label's top-left. */
+import { BARCODE_FORMATS, layoutBarcode, type BarcodeFormat } from './barcode';
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -79,6 +80,14 @@ export interface QrElement extends Base {
 	value: string;
 }
 
+export interface BarcodeElement extends Base {
+	type: 'barcode';
+	format: BarcodeFormat;
+	value: string;
+	/** Print the content as text under the bars. */
+	showText: boolean;
+}
+
 export interface ImageElement extends Base {
 	type: 'image';
 	src: string;
@@ -116,7 +125,7 @@ export interface TableElement extends Base {
 	valign: 'top' | 'middle' | 'bottom';
 }
 
-export type DesignElement = TextElement | IconElement | ShapeElement | QrElement | ImageElement | TableElement;
+export type DesignElement = TextElement | IconElement | ShapeElement | QrElement | BarcodeElement | ImageElement | TableElement;
 
 export interface Design {
 	elements: DesignElement[];
@@ -194,6 +203,12 @@ export function makeQr(labelW: number, labelH: number, value = 'https://example.
 	return { id: newId(), type: 'qr', x: (labelW - s) / 2, y: (labelH - s) / 2, w: s, h: s, rotation: 0, value };
 }
 
+export function makeBarcode(labelW: number, labelH: number, format: BarcodeFormat = 'code128'): BarcodeElement {
+	const w = Math.max(10, labelW * 0.9);
+	const h = Math.max(5, Math.min(labelH * 0.45, 15));
+	return { id: newId(), type: 'barcode', x: (labelW - w) / 2, y: (labelH - h) / 2, w, h, rotation: 0, format, value: BARCODE_FORMATS[format].sample, showText: true };
+}
+
 export function makeImage(labelW: number, labelH: number, src: string, aspect: number): ImageElement {
 	let w = labelW * 0.6;
 	let h = w / aspect;
@@ -230,6 +245,13 @@ export function makeTable(labelW: number, labelH: number, rows = 3, cols = 2): T
 
 /** Width/height of the element's unrotated content box (w/h are the box on the label). */
 export const contentSize = (el: DesignElement) => (el.rotation === 90 || el.rotation === 270 ? { w: el.h, h: el.w } : { w: el.w, h: el.h });
+
+/** Why a bar code is left off the label when printing at `dpmm` dots per mm; null when it prints, and for other elements. */
+export function barcodeError(el: DesignElement, dpmm: number): string | null {
+	if (el.type !== 'barcode') return null;
+	const layout = layoutBarcode(el, contentSize(el).w, dpmm);
+	return 'error' in layout ? layout.error : null;
+}
 
 /** Cumulative edges (0..total) of `sizes` scaled to fill `total`. */
 export function tableEdges(sizes: number[], total: number): number[] {
