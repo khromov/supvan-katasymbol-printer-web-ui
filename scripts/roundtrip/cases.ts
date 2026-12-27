@@ -158,6 +158,27 @@ export const CASES: Case[] = [
 		}
 	},
 	{
+		name: 'text, tilted and bent',
+		async build() {
+			await start('5512');
+			text('Tilted 🍎 box', [2.377, 2.219, 45.1, 17.3], { tilt: -12.5 });
+			text('Steep words that wrap', [3.119, 21.377, 14.7, 24.3], { tilt: 62, rotation: 90, align: 'left', valign: 'top', font: 'Roboto Condensed' });
+			text('Upside down', [19.613, 21.913, 27.7, 7.1], { tilt: 180, fit: false, size: 11 });
+			text('Bent upwards gÅ', [19.219, 31.377, 28.3, 14.9], { path: 'arc', bend: 140, font: 'Caveat' });
+			text('Bent down\nin two lines', [2.613, 48.133, 44.9, 17.7], { path: 'arc', bend: -75, underline: true, align: 'right' });
+			text('Bent white 🐸', [3.377, 67.219, 43.7, 11.3], { path: 'arc', tilt: 6, invert: true, italic: true });
+		}
+	},
+	{
+		name: 'text around a round label',
+		async build() {
+			await start('5472');
+			text('Around the top 🌻', [1.619, 1.713, 48.7, 48.7], { path: 'ellipse', ringAngle: -15, ringSpan: 220 });
+			text('Along the bottom', [1.619, 1.713, 48.7, 48.7], { path: 'ellipse', ringSide: 'bottom', fit: false, size: 11.5, font: 'Merriweather' });
+			text('Starts on the right, all the way round', [12.377, 14.133, 27.3, 22.9], { path: 'ellipse', align: 'left', ringAngle: 90, ringSpan: 350, rotation: 270 });
+		}
+	},
+	{
 		name: 'icons',
 		async build() {
 			await start('5497');

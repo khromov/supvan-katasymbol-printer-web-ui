@@ -136,6 +136,19 @@ function inkIn(shot: InPage.Shot, perMm: number, box: { x: number; y: number; w:
 	return n;
 }
 
+/** Inked pixels of a drawing that lie wholly outside a box given in mm. */
+function inkOutside(shot: InPage.Shot, perMm: number, box: { x: number; y: number; w: number; h: number }): number {
+	const p = pixels(shot);
+	let n = 0;
+	for (let i = 0; i < p.length; i++) {
+		const x = i % shot.width;
+		const y = Math.floor(i / shot.width);
+		const outside = x + 1 <= box.x * perMm || x >= (box.x + box.w) * perMm || y + 1 <= box.y * perMm || y >= (box.y + box.h) * perMm;
+		if (outside && p[i] !== WHITE) n++;
+	}
+	return n;
+}
+
 /** Rounded down, so that only identical drawings read 100%. */
 const percent = (v: number) => `${(Math.floor(v * 1000) / 1000).toFixed(3)}%`;
 const describe = (d: Diff) => d.size ?? `${percent(d.match)} (${d.differ} of ${d.total} px differ${d.differ ? `, ${d.ofInk.toFixed(1)}% of the ink` : ''})`;
@@ -281,6 +294,27 @@ async function run(chrome: Chrome, url: string) {
 			});
 		}
 		check(name.padEnd(38), !wrong.length, wrong.join('; ') || `${images.length} of ${images.length} in dots and smooth`);
+	}
+
+	console.log('\nTilted and curved text fitted to its box, which must not reach outside it');
+	for (const name of usable) {
+		const { file, text, page } = exported.get(name)!;
+		const data = JSON.parse(text) as TemplateFile;
+		const shaped = data.elements.filter((el) => el.type === 'text' && el.fit && (el.tilt || el.path));
+		if (!shaped.length) continue;
+		const wrong: string[] = [];
+		for (const el of shaped) {
+			// Alone and black on white, so that all the ink on the label is this text's.
+			const alone = await attempt(call(page, 'importOne', JSON.stringify({ ...data, elements: [{ ...el, invert: undefined }] }), file));
+			if (alone instanceof Error || 'stuck' in alone) {
+				wrong.push(`"${el.text}" wasn't drawn${alone instanceof Error ? ` (${alone.message})` : ''}`);
+				continue;
+			}
+			const outside = inkOutside(alone.dots, DOTS_PER_MM, el);
+			if (outside) wrong.push(`"${el.text}" has ${outside} dots outside its box`);
+			if (!inkIn(alone.dots, DOTS_PER_MM, el)) wrong.push(`"${el.text}" has no ink`);
+		}
+		check(name.padEnd(38), !wrong.length, wrong.join('; ') || `${shaped.length} of ${shaped.length} inside`);
 	}
 
 	// The round trip can't see this one: a picture drawn as another one is drawn so on both sides.

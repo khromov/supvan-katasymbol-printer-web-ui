@@ -7,7 +7,7 @@
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
 	import {
-		FONTS, cellAt, contentSize, mergeCells, resizeTableGrid, splitCell, tableCells, tableEdges,
+		DEFAULT_BEND, DEFAULT_RING_SPAN, FONTS, cellAt, contentSize, mergeCells, resizeTableGrid, splitCell, tableCells, tableEdges,
 		type DesignElement, type TableCell, type TableElement, type TextElement
 	} from '../design/model';
 	import { iconSvg } from '../design/icons';
@@ -148,6 +148,9 @@
 		else set({ y: (editor.view.widthMm - el.h) / 2 });
 	}
 
+	/** An angle as the sliders show it: -180..180, to a tenth of a degree. */
+	const degrees = (v: number) => round(v - 360 * Math.round(v / 360));
+
 	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, image: Image, table: Table };
 	const typeName = (e: DesignElement) =>
 		e.type === 'text'
@@ -196,6 +199,7 @@
 
 		{#if el.type === 'text'}
 			{@const t = el as TextElement}
+			{@const ring = t.path === 'ellipse'}
 			<textarea
 				class="input"
 				rows="3"
@@ -218,16 +222,61 @@
 					<button class:on={t.underline} onclick={() => set({ underline: !t.underline })} title="Underline"><Icon svg={Underline} size={15} /></button>
 				</div>
 				<div class="segmented">
-					<button class:on={t.align === 'left'} onclick={() => set({ align: 'left' })} title="Align left"><Icon svg={AlignLeft} size={15} /></button>
-					<button class:on={t.align === 'center'} onclick={() => set({ align: 'center' })} title="Center"><Icon svg={AlignCenter} size={15} /></button>
-					<button class:on={t.align === 'right'} onclick={() => set({ align: 'right' })} title="Align right"><Icon svg={AlignRight} size={15} /></button>
+					<button class:on={t.align === 'left'} onclick={() => set({ align: 'left' })} title={ring ? 'Start at the position' : 'Align left'}><Icon svg={AlignLeft} size={15} /></button>
+					<button class:on={t.align === 'center'} onclick={() => set({ align: 'center' })} title={ring ? 'Center on the position' : 'Center'}><Icon svg={AlignCenter} size={15} /></button>
+					<button class:on={t.align === 'right'} onclick={() => set({ align: 'right' })} title={ring ? 'End at the position' : 'Align right'}><Icon svg={AlignRight} size={15} /></button>
 				</div>
+				{#if !ring}
+					<div class="segmented">
+						<button class:on={t.valign === 'top'} onclick={() => set({ valign: 'top' })} title="Top"><Icon svg={AlignVerticalJustifyStart} size={15} /></button>
+						<button class:on={t.valign === 'middle'} onclick={() => set({ valign: 'middle' })} title="Middle"><Icon svg={AlignVerticalJustifyCenter} size={15} /></button>
+						<button class:on={t.valign === 'bottom'} onclick={() => set({ valign: 'bottom' })} title="Bottom"><Icon svg={AlignVerticalJustifyEnd} size={15} /></button>
+					</div>
+				{/if}
+			</div>
+			<div class="field">
+				<span>Shape</span>
 				<div class="segmented">
-					<button class:on={t.valign === 'top'} onclick={() => set({ valign: 'top' })} title="Top"><Icon svg={AlignVerticalJustifyStart} size={15} /></button>
-					<button class:on={t.valign === 'middle'} onclick={() => set({ valign: 'middle' })} title="Middle"><Icon svg={AlignVerticalJustifyCenter} size={15} /></button>
-					<button class:on={t.valign === 'bottom'} onclick={() => set({ valign: 'bottom' })} title="Bottom"><Icon svg={AlignVerticalJustifyEnd} size={15} /></button>
+					<button class:on={!t.path} onclick={() => set({ path: undefined })}>Straight</button>
+					<button class:on={t.path === 'arc'} onclick={() => set({ path: 'arc' })}>Arc</button>
+					<button class:on={ring} onclick={() => set({ path: 'ellipse' })} title="Around an ellipse that fills the box">Ellipse</button>
 				</div>
 			</div>
+			{#if t.path === 'arc'}
+				{@const bend = t.bend ?? DEFAULT_BEND}
+				<label class="field">
+					<span>Bend · {Math.abs(round(bend))}°{bend > 0 ? ' up' : bend < 0 ? ' down' : ''}</span>
+					<input type="range" min="-180" max="180" step="5" value={bend} onpointerdown={() => editor.checkpoint()} oninput={(e) => live({ bend: num(e) })} />
+				</label>
+			{/if}
+			{#if ring}
+				{@const angle = degrees(t.ringAngle ?? 0)}
+				{@const span = t.ringSpan ?? DEFAULT_RING_SPAN}
+				<div class="field">
+					<span>Runs along the</span>
+					<div class="segmented">
+						<button class:on={t.ringSide !== 'bottom'} onclick={() => set({ ringSide: 'top' })}>Top</button>
+						<button class:on={t.ringSide === 'bottom'} onclick={() => set({ ringSide: 'bottom' })}>Bottom</button>
+					</div>
+				</div>
+				<label class="field">
+					<span>Position · {angle}°</span>
+					<input type="range" min="-180" max="180" step="5" value={angle} onpointerdown={() => editor.checkpoint()} oninput={(e) => live({ ringAngle: num(e) })} />
+				</label>
+				<label class="field" class:disabled={!t.fit}>
+					<span>Reaches around · {round(span)}°</span>
+					<input type="range" min="30" max="360" step="10" value={span} disabled={!t.fit} onpointerdown={() => editor.checkpoint()} oninput={(e) => live({ ringSpan: num(e) })} />
+				</label>
+			{:else}
+				{@const tilt = degrees(t.tilt ?? 0)}
+				<div class="field">
+					<span>Tilt (°)</span>
+					<div class="tilt">
+						<input type="range" min="-180" max="180" step="1" value={tilt} onpointerdown={() => editor.checkpoint()} oninput={(e) => live({ tilt: num(e) })} aria-label="Tilt" />
+						<input class="input" type="number" step="1" value={tilt} onchange={(e) => set({ tilt: degrees(num(e)) })} aria-label="Tilt in degrees" />
+					</div>
+				</div>
+			{/if}
 			<div class="grid2">
 				<label class="check">
 					<input type="checkbox" checked={t.fit} onchange={(e) => set({ fit: e.currentTarget.checked })} />
@@ -526,6 +575,13 @@
 	input[type='range'] {
 		width: 100%;
 		accent-color: var(--accent);
+	}
+
+	.tilt {
+		display: grid;
+		grid-template-columns: 1fr 64px;
+		align-items: center;
+		gap: 8px;
 	}
 
 	.icon-row {
