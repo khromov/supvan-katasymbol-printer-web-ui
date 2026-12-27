@@ -2,19 +2,21 @@
 	import {
 		AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
 		ArrowDownToLine, ArrowUpToLine, Bold, Contrast, Copy, Italic, RotateCw, Trash2, Underline, Replace, Circle,
-		Image, Minus, QrCode, Square, Type, Shapes, Table, TableCellsMerge, TableCellsSplit, ArrowRight, ArrowDown
+		Barcode, CircleAlert, Image, Info, Minus, QrCode, TriangleAlert, Square, Type, Shapes, Table, TableCellsMerge, TableCellsSplit, ArrowRight, ArrowDown
 	} from 'lucide-static';
 	import Icon from './Icon.svelte';
-	import { editor } from '../stores/editor.svelte';
+	import { editor, turnedLabel } from '../stores/editor.svelte';
+	import { printer } from '../stores/printer.svelte';
 	import {
 		DEFAULT_BEND, DEFAULT_RING_SPAN, FONTS, cellAt, contentSize, mergeCells, resizeTableGrid, splitCell, tableCells, tableEdges,
 		type DesignElement, type TableCell, type TableElement, type TextElement
 	} from '../design/model';
+	import { BARCODE_FORMATS, barcodeWarnings, encodeBarcode, isBarcodeFormat, layoutBarcode } from '../design/barcode';
 	import { iconSvg } from '../design/icons';
 	import { DEFAULT_EMOJI_GAMMA } from '../design/render';
 
 	const el = $derived(editor.selected);
-	let textArea = $state<HTMLTextAreaElement>();
+	let textArea = $state<HTMLTextAreaElement | HTMLInputElement>();
 	/** Only a new request focuses; the field remounting on selection (e.g. a paste) must not. */
 	let handledFocus = editor.focusRequest;
 
@@ -151,7 +153,32 @@
 	/** An angle as the sliders show it: -180..180, to a tenth of a degree. */
 	const degrees = (v: number) => round(Math.abs(v) <= 180 ? v : v - 360 * Math.round(v / 360));
 
-	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, image: Image, table: Table };
+	// ---- Bar codes ----
+	/** How the selected bar code comes out: its layout, or an error saying why it isn't printed. */
+	const barcode = $derived(el?.type === 'barcode' ? layoutBarcode(el, contentSize(el), printer.dpmm) : null);
+
+	/** Room between the selected bar code's box and the edges of what gets printed, seen from the code. */
+	const barcodeRoom = $derived.by(() => {
+		if (!el) return { start: 0, end: 0, top: 0, bottom: 0 };
+		const label = { ...editor.label, padding: printer.blankEdges(editor.label) };
+		const { lengthMm: W, widthMm: H, padding: blank } = editor.turned ? turnedLabel(label) : label;
+		// Clockwise from the left, as each quarter turn moves the code's own sides on by one.
+		const sides = [el.x - blank.left, el.y - blank.top, W - blank.right - el.x - el.w, H - blank.bottom - el.y - el.h];
+		const [start, top, end, bottom] = sides.map((_, i) => sides[(i + el.rotation / 90) % 4]);
+		return { start, end, top, bottom };
+	});
+
+	/** Bar codes whose content was typed here, so that it isn't taken for the sample they started with. */
+	const typedBarcodes = new Set<string>();
+
+	function setBarcodeFormat(format: string) {
+		if (el?.type !== 'barcode' || !isBarcodeFormat(format)) return;
+		// The sample a new code starts with changes along when the new format can't hold it.
+		const sample = Object.values(BARCODE_FORMATS).some((f) => f.sample === el.value) && !typedBarcodes.has(el.id);
+		set(sample && 'error' in encodeBarcode(format, el.value) ? { format, value: BARCODE_FORMATS[format].sample } : { format });
+	}
+
+	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, barcode: Barcode, image: Image, table: Table };
 	const typeName = (e: DesignElement) =>
 		e.type === 'text'
 			? e.text.split('\n')[0] || 'Text'
@@ -161,9 +188,11 @@
 					? e.shape
 					: e.type === 'qr'
 						? 'QR code'
-						: e.type === 'table'
-							? `Table ${e.rowHeights.length} × ${e.colWidths.length}`
-							: 'Image';
+						: e.type === 'barcode'
+							? `Barcode ${e.value}`
+							: e.type === 'table'
+								? `Table ${e.rowHeights.length} × ${e.colWidths.length}`
+								: 'Image';
 </script>
 
 <section class="inspector">
@@ -339,6 +368,46 @@
 				<span>Content (URL or text)</span>
 				<textarea class="input" rows="2" bind:this={textArea} value={el.value} onfocus={() => editor.checkpoint()} oninput={(e) => live({ value: e.currentTarget.value })}></textarea>
 			</label>
+		{:else if el.type === 'barcode'}
+			{@const info = BARCODE_FORMATS[el.format]}
+			<label class="field">
+				<span>Format</span>
+				<select class="input" value={el.format} onchange={(e) => setBarcodeFormat(e.currentTarget.value)}>
+					{#each Object.entries(BARCODE_FORMATS) as [id, f] (id)}<option value={id}>{f.label}</option>{/each}
+				</select>
+			</label>
+			<label class="field">
+				<span>Content</span>
+				<input
+					class="input"
+					class:invalid={barcode && 'error' in barcode}
+					type="text"
+					inputmode={info.numeric ? 'numeric' : 'text'}
+					autocomplete="off"
+					spellcheck="false"
+					bind:this={textArea}
+					value={el.value}
+					onfocus={() => editor.checkpoint()}
+					oninput={(e) => {
+						typedBarcodes.add(el.id);
+						live({ value: e.currentTarget.value });
+					}}
+					placeholder={info.sample}
+					aria-describedby="barcode-hint"
+				/>
+			</label>
+			<div class="notes" aria-live="polite">
+				<p class="muted small" id="barcode-hint">{info.hint}</p>
+				{#if barcode && 'error' in barcode}
+					<div class="note err"><Icon svg={CircleAlert} size={15} /><span>{barcode.error} The barcode won't be printed.</span></div>
+				{:else if barcode}
+					{#if barcode.note}<div class="note"><Icon svg={Info} size={15} /><span>{barcode.note}</span></div>{/if}
+					{#each barcodeWarnings(el, barcode, contentSize(el), barcodeRoom, printer.dpmm) as msg (msg)}
+						<div class="note warn"><Icon svg={TriangleAlert} size={15} /><span>{msg}</span></div>
+					{/each}
+				{/if}
+			</div>
+			<label class="check"><input type="checkbox" checked={el.showText} onchange={(e) => set({ showText: e.currentTarget.checked })} /> Show text under the bars</label>
 		{:else if el.type === 'table'}
 			{@const t = el as TableElement}
 			<!-- Two levels: the selected cell first, then settings for the whole table. -->
@@ -644,6 +713,43 @@
 		color: var(--muted);
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
+	}
+
+	.notes {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.note {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 8px 10px;
+		border-radius: 8px;
+		font-size: 13px;
+		line-height: 1.35;
+		overflow-wrap: anywhere;
+		background: var(--panel-2);
+		color: var(--muted);
+	}
+
+	.note.err {
+		background: var(--err-soft);
+		color: var(--err);
+	}
+
+	.note.warn {
+		background: var(--warn-soft);
+		color: var(--warn);
+	}
+
+	.input.invalid {
+		border-color: var(--err);
+	}
+
+	.small {
+		font-size: 12px;
 	}
 
 	.danger:hover:not(:disabled) {

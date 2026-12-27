@@ -1,8 +1,9 @@
 import qrcode from 'qrcode-generator';
 import type { Bitmap } from '../printer/types';
+import { barcodeFont, drawBarcode, layoutBarcode } from './barcode';
 import { hitsText, isShaped, shapeText } from './curve';
 import { drawIcon, loadIcons } from './icons';
-import { PT_TO_MM, contentSize, tableCells, tableEdges, type Design, type DesignElement, type ImageElement, type TableElement, type TextElement } from './model';
+import { PT_TO_MM, barcodeError, contentSize, tableCells, tableEdges, type Design, type DesignElement, type ImageElement, type TableElement, type TextElement } from './model';
 
 const images = new Map<string, HTMLImageElement>();
 
@@ -33,6 +34,7 @@ export async function prepareAssets(design: Design): Promise<void> {
 		// "H"). Fonts load by character range, so text the font lacks, e.g. Hebrew, wouldn't load it.
 		if (el.type === 'text') jobs.push(document.fonts.load(fontSpec(el, 20), `Hg${el.text}`));
 		else if (el.type === 'table') jobs.push(document.fonts.load(fontSpec(el, 20), `Hg${el.cells.flat().map((c) => c.text).join('')}`));
+		else if (el.type === 'barcode') jobs.push(document.fonts.load(barcodeFont(20), '0'));
 		else if (el.type === 'icon') jobs.push(loadIcons());
 		else if (el.type === 'image') jobs.push(loadImage(el.src).catch(() => {}));
 	}
@@ -435,7 +437,8 @@ export function isOnText(el: TextElement, x: number, y: number, slack: number): 
 	return hitsText(shapeText(measureCtx, el, w * scale, h * scale, scale, textTools), x * scale, y * scale, slack * scale);
 }
 
-function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: number, tone?: CanvasRenderingContext2D): boolean {
+/** `dpmm` is the printer's dots per mm, for content laid out in dots; by default a canvas unit is a dot. */
+function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: number, tone?: CanvasRenderingContext2D, dpmm = scale): boolean {
 	const quarter = el.rotation === 90 || el.rotation === 270;
 	const w = (quarter ? el.h : el.w) * scale;
 	const h = (quarter ? el.w : el.h) * scale;
@@ -453,7 +456,7 @@ function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: nu
 		ctx.fillRect(0, 0, w, h);
 	};
 	// An inverted image brings its own black (see processImage).
-	if (invert && el.type !== 'image') blackBox();
+	if (invert && el.type !== 'image' && !barcodeError(el, dpmm)) blackBox();
 	switch (el.type) {
 		case 'text':
 			drewTone = drawText(ctx, el, w, h, scale, ink, el.ditherEmoji === false ? undefined : tone);
@@ -484,6 +487,12 @@ function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: nu
 		case 'qr':
 			drawQr(ctx, el.value, w, h, ink);
 			break;
+		case 'barcode': {
+			// One with a problem is left out; the stage and the inspector say why.
+			const layout = layoutBarcode(el, { w: w / scale, h: h / scale }, dpmm);
+			if (!('error' in layout)) drawBarcode(ctx, el, layout, w, h, scale / dpmm, dpmm, pixelGrid(ctx), ink);
+			break;
+		}
 		case 'table':
 			drawTable(ctx, el, w, h, scale, ink);
 			break;
@@ -508,12 +517,12 @@ function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: nu
 	return drewTone;
 }
 
-/** Draw the design with `scale` canvas units per mm onto a white background. */
-export function renderDesign(ctx: CanvasRenderingContext2D, design: Design, widthMm: number, heightMm: number, scale: number) {
+/** Draw the design with `scale` canvas units per mm onto a white background, as a printer with `dpmm` dots per mm lays it out. */
+export function renderDesign(ctx: CanvasRenderingContext2D, design: Design, widthMm: number, heightMm: number, scale: number, dpmm = scale) {
 	ctx.save();
 	ctx.fillStyle = '#fff';
 	ctx.fillRect(0, 0, widthMm * scale, heightMm * scale);
-	for (const el of design.elements) drawElement(ctx, el, scale);
+	for (const el of design.elements) drawElement(ctx, el, scale, undefined, dpmm);
 	ctx.restore();
 }
 

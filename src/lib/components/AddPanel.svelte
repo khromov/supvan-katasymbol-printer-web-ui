@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { Circle, Image, Minus, QrCode, Square, Table, Type } from 'lucide-static';
+	import { Barcode, Circle, Image, Minus, QrCode, Square, Table, Type } from 'lucide-static';
 	import Icon from './Icon.svelte';
 	import IconPicker from './IconPicker.svelte';
 	import { editor } from '../stores/editor.svelte';
-	import { makeIcon, makeImage, makeQr, makeRingText, makeShape, makeTable, makeText, placeFree, type DesignElement } from '../design/model';
+	import { makeBarcode, makeIcon, makeImage, makeQr, makeRingText, makeShape, makeTable, makeText, placeFree, type DesignElement } from '../design/model';
 
 	/** A letter on top of a curve; Lucide has no icon for text on a path. */
 	const RING_TEXT =
@@ -81,6 +81,9 @@
 			</button>
 			<button class="add" onclick={() => addFree(makeQr(W, H), true)}>
 				<Icon svg={QrCode} size={18} /><span>QR code</span>
+			</button>
+			<button class="add" onclick={() => addFree(makeBarcode(W, H), true)}>
+				<Icon svg={Barcode} size={18} /><span>Barcode</span>
 			</button>
 			<button class="add" onclick={() => fileInput.click()}>
 				<Icon svg={Image} size={18} /><span>Image</span>
