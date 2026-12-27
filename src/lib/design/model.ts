@@ -249,7 +249,7 @@ export const contentSize = (el: DesignElement) => (el.rotation === 90 || el.rota
 /** Why a bar code is left off the label when printing at `dpmm` dots per mm; null when it prints, and for other elements. */
 export function barcodeError(el: DesignElement, dpmm: number): string | null {
 	if (el.type !== 'barcode') return null;
-	const layout = layoutBarcode(el, contentSize(el).w, dpmm);
+	const layout = layoutBarcode(el, contentSize(el), dpmm);
 	return 'error' in layout ? layout.error : null;
 }
 

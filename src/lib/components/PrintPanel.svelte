@@ -58,7 +58,8 @@
 				copies: editor.copies,
 				cutType: opts.cutTypes ? cutType : undefined,
 				offsetX,
-				offsetY
+				offsetY,
+				hasBarcode: editor.elements.some((el) => el.type === 'barcode' && !barcodeError(el, printer.dpmm))
 			});
 			done = true;
 			clearTimeout(doneTimer);

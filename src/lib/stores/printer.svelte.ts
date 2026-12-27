@@ -24,6 +24,7 @@ import {
 import { T15_PRINT_DOTS } from '../printer/families/t15';
 import { E11_END_MARGIN_MM, E11_PRINT_DOTS } from '../printer/families/e11';
 import { E12_HEAD_DOTS } from '../printer/families/e12';
+import { SP_HEAD_DOTS } from '../printer/families/sp';
 import { familyOptions } from '../printer/options';
 import type { Family } from '../printer/types';
 import { detectPlatform } from '../platform';
@@ -236,6 +237,30 @@ class PrinterStore {
 		const mm = Math.max(0, (acrossMm * dpmm - headDots) / dpmm / 2);
 		const endMm = family === 'e11' ? E11_END_MARGIN_MM : 0;
 		return mm > 0 || endMm > 0 ? { acrossX, mm, ...(endMm ? { endMm } : {}) } : null;
+	}
+
+	/**
+	 * What stays blank along each edge of `label` (as it comes, not turned), in mm: the strips from
+	 * `unprintable`, and on the SP and G series the label's padding, which their drivers cut off, plus
+	 * what is wider than the head. The SP prints 2 mm into the padding at the far end of the tape.
+	 */
+	blankEdges(label: LabelSpec): LabelSpec['padding'] {
+		const p = label.padding;
+		if (this.family === 'sp') {
+			const head = SP_HEAD_DOTS / this.dpmm;
+			if (label.paperDirection !== 0) return { left: Math.max(0, label.lengthMm - p.right - head), right: p.right, top: p.top, bottom: Math.max(0, p.bottom - 2) };
+			const side = Math.max(0, (label.widthMm - head) / 2);
+			return { left: p.left, right: Math.max(0, p.right - 2), top: side, bottom: side };
+		}
+		if (this.family === 'g') {
+			const head = this.model ? this.model.headDots / this.dpmm : Infinity;
+			const side = Math.max(0, (label.widthMm - p.top - p.bottom - head) / 2);
+			return { ...p, top: p.top + side, bottom: p.bottom + side };
+		}
+		const dead = this.unprintable(label);
+		const [across, along] = [dead?.mm ?? 0, dead?.endMm ?? 0];
+		const [x, y] = dead?.acrossX ? [across, along] : [along, across];
+		return { left: x, right: x, top: y, bottom: y };
 	}
 
 	setError(message: string | null, detail: string | null = null) {
@@ -476,7 +501,8 @@ class PrinterStore {
 		}
 	}
 
-	async print(pages: Bitmap[], label: LabelSpec, opts: { density: number; copies: number; cutType?: number; offsetX?: number; offsetY?: number }) {
+	/** `hasBarcode`: the pages have a barcode on them, which the SP series is told (see SpPrintOptions). */
+	async print(pages: Bitmap[], label: LabelSpec, opts: { density: number; copies: number; cutType?: number; offsetX?: number; offsetY?: number; hasBarcode?: boolean }) {
 		const driver = this.driver;
 		if (!driver) throw new PrinterError('Connect a printer first', 'disconnected');
 		if (this.state === 'printing') throw new PrinterError('Already printing', 'busy');

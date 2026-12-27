@@ -429,7 +429,7 @@ function drawElement(ctx: CanvasRenderingContext2D, el: DesignElement, scale: nu
 			break;
 		case 'barcode': {
 			// One with a problem is left out; the stage and the inspector say why.
-			const layout = layoutBarcode(el, w / scale, dpmm);
+			const layout = layoutBarcode(el, { w: w / scale, h: h / scale }, dpmm);
 			if (!('error' in layout)) drawBarcode(ctx, el, layout, w, h, scale / dpmm, dpmm, pixelGrid(ctx), ink);
 			break;
 		}

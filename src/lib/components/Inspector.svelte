@@ -5,13 +5,13 @@
 		Barcode, CircleAlert, Image, Info, Minus, QrCode, TriangleAlert, Square, Type, Shapes, Table, TableCellsMerge, TableCellsSplit, ArrowRight, ArrowDown
 	} from 'lucide-static';
 	import Icon from './Icon.svelte';
-	import { editor } from '../stores/editor.svelte';
+	import { editor, turnedLabel } from '../stores/editor.svelte';
 	import { printer } from '../stores/printer.svelte';
 	import {
 		FONTS, cellAt, contentSize, mergeCells, resizeTableGrid, splitCell, tableCells, tableEdges,
 		type DesignElement, type TableCell, type TableElement, type TextElement
 	} from '../design/model';
-	import { BARCODE_FORMATS, barcodeWarnings, barsExtent, isBarcodeFormat, layoutBarcode } from '../design/barcode';
+	import { BARCODE_FORMATS, barcodeWarnings, encodeBarcode, isBarcodeFormat, layoutBarcode } from '../design/barcode';
 	import { iconSvg } from '../design/icons';
 	import { DEFAULT_EMOJI_GAMMA } from '../design/render';
 
@@ -152,29 +152,27 @@
 
 	// ---- Bar codes ----
 	/** How the selected bar code comes out: its layout, or an error saying why it isn't printed. */
-	const barcode = $derived(el?.type === 'barcode' ? layoutBarcode(el, contentSize(el).w, printer.dpmm) : null);
+	const barcode = $derived(el?.type === 'barcode' ? layoutBarcode(el, contentSize(el), printer.dpmm) : null);
 
-	/** Some of its bars are off the label or in a strip the printer leaves blank. */
-	const barcodeCut = $derived.by(() => {
-		if (!el || !barcode || 'error' in barcode) return false;
-		const box = contentSize(el);
-		const [a, b] = barsExtent(barcode, box.w, printer.dpmm);
-		const alongX = el.rotation === 0 || el.rotation === 180;
-		const flipped = el.rotation === 180 || el.rotation === 270;
-		const start = (alongX ? el.x : el.y) + (flipped ? box.w - b : a);
-		const dead = printer.unprintable(editor.view);
-		const margin = !dead ? 0 : dead.acrossX === alongX ? dead.mm : (dead.endMm ?? 0);
-		const length = alongX ? editor.view.lengthMm : editor.view.widthMm;
-		// Half a dot of play for the move onto the dot grid.
-		const play = 0.5 / printer.dpmm;
-		return start < margin - play || start + b - a > length - margin + play;
+	/** Room between the selected bar code's box and the edges of what gets printed, seen from the code. */
+	const barcodeRoom = $derived.by(() => {
+		if (!el) return { start: 0, end: 0, top: 0, bottom: 0 };
+		const label = { ...editor.label, padding: printer.blankEdges(editor.label) };
+		const { lengthMm: W, widthMm: H, padding: blank } = editor.turned ? turnedLabel(label) : label;
+		// Clockwise from the left, as each quarter turn moves the code's own sides on by one.
+		const sides = [el.x - blank.left, el.y - blank.top, W - blank.right - el.x - el.w, H - blank.bottom - el.y - el.h];
+		const [start, top, end, bottom] = sides.map((_, i) => sides[(i + el.rotation / 90) % 4]);
+		return { start, end, top, bottom };
 	});
+
+	/** Bar codes whose content was typed here, so that it isn't taken for the sample they started with. */
+	const typedBarcodes = new Set<string>();
 
 	function setBarcodeFormat(format: string) {
 		if (el?.type !== 'barcode' || !isBarcodeFormat(format)) return;
-		// Content nobody has typed yet changes along, so that the new format starts with a valid code.
-		const untouched = el.value === BARCODE_FORMATS[el.format].sample;
-		set(untouched ? { format, value: BARCODE_FORMATS[format].sample } : { format });
+		// The sample a new code starts with changes along when the new format can't hold it.
+		const sample = Object.values(BARCODE_FORMATS).some((f) => f.sample === el.value) && !typedBarcodes.has(el.id);
+		set(sample && 'error' in encodeBarcode(format, el.value) ? { format, value: BARCODE_FORMATS[format].sample } : { format });
 	}
 
 	const typeIcon: Record<DesignElement['type'], string> = { text: Type, icon: Shapes, shape: Square, qr: QrCode, barcode: Barcode, image: Image, table: Table };
@@ -341,7 +339,10 @@
 					bind:this={textArea}
 					value={el.value}
 					onfocus={() => editor.checkpoint()}
-					oninput={(e) => live({ value: e.currentTarget.value })}
+					oninput={(e) => {
+						typedBarcodes.add(el.id);
+						live({ value: e.currentTarget.value });
+					}}
 					placeholder={info.sample}
 					aria-describedby="barcode-hint"
 				/>
@@ -352,7 +353,7 @@
 					<div class="note err"><Icon svg={CircleAlert} size={15} /><span>{barcode.error} The barcode won't be printed.</span></div>
 				{:else if barcode}
 					{#if barcode.note}<div class="note"><Icon svg={Info} size={15} /><span>{barcode.note}</span></div>{/if}
-					{#each barcodeWarnings(el, barcode, printer.dpmm, barcodeCut) as msg (msg)}
+					{#each barcodeWarnings(el, barcode, contentSize(el), barcodeRoom, printer.dpmm) as msg (msg)}
 						<div class="note warn"><Icon svg={TriangleAlert} size={15} /><span>{msg}</span></div>
 					{/each}
 				{/if}

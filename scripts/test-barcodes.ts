@@ -16,6 +16,12 @@ import path from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createServer } from 'vite';
 import { prepareZXingModule, readBarcodes, type ReaderOptions } from 'zxing-wasm/reader';
+import type { LabelSpec } from '../src/lib/printer/types.ts';
+import { toLabelSpec } from '../src/lib/catalog/index.ts';
+import { gCanvas, gRaster } from '../src/lib/printer/families/g.ts';
+import { composeSpCanvas } from '../src/lib/printer/families/sp.ts';
+import { t5080Raster } from '../src/lib/printer/families/t5080.ts';
+import type { Grid } from '../src/lib/printer/bitmap.ts';
 import type * as InPage from './barcodes/page.ts';
 import { Chrome, type Page } from './roundtrip/chrome.ts';
 
@@ -70,6 +76,9 @@ const INVALID: [Format, string, RegExp][] = [
 	['upca', '4006381333931', /needs 11 digits, or 12/],
 	['code39', 'A*B', /can't hold “\*”/],
 	['code39', 'A_B', /can't hold “_”/],
+	// These become plain letters in capitals: SS and FI.
+	['code39', 'Straße', /can't hold “ß”/],
+	['code39', 'ﬁle', /can't hold “ﬁ”/],
 	['itf', '123', /even number/],
 	['itf', '12a4', /only hold digits/],
 	['itf14', '15400141288764', /is 4 but should be 3/],
@@ -151,7 +160,7 @@ const OPTIONS: ReaderOptions = {
 	maxNumberOfSymbols: 4
 };
 
-async function read(p: InPage.Printed): Promise<{ format: string; text: string }[]> {
+async function read(p: Pick<InPage.Printed, 'width' | 'height' | 'dots'>): Promise<{ format: string; text: string }[]> {
 	const data = new Uint8ClampedArray(p.width * p.height * 4).fill(255);
 	for (let i = 0; i < p.dots.length; i++) if (p.dots[i] === '1') data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 0;
 	const found = await readBarcodes({ data, width: p.width, height: p.height, colorSpace: 'srgb' } as ImageData, OPTIONS);
@@ -290,6 +299,82 @@ async function run(page: Page) {
 			}
 			check(name.padEnd(14), !wrong.length, wrong.length ? `${wrong.length} of ${N}: ${wrong.slice(0, 5).join(', ')}` : `${N} of ${N}`);
 		}
+	}
+
+	/** Call an exported function of scripts/barcodes/page.ts in the page. */
+	const call = <K extends keyof typeof InPage>(fn: K, ...args: Parameters<(typeof InPage)[K]>) =>
+		page.evaluate<Awaited<ReturnType<(typeof InPage)[K]>>>(`window.barcodes.${fn}(...${JSON.stringify(args)})`);
+
+	console.log('\nThrough the Print button and the driver, which leaves some edges of a label blank');
+	{
+		const catalog = (file: string): LabelSpec[] => JSON.parse(fs.readFileSync(path.join(root, `src/lib/catalog/${file}.json`), 'utf8')).map(toLabelSpec);
+		const pick = (labels: LabelSpec[], id: string) => labels.find((l) => l.id === id)!;
+		const sp = catalog('sp');
+		const t50: LabelSpec = { id: '5497', name: 'T53116', text: '', lengthMm: 70, widthMm: 40, paperDirection: 1, paperType: 1, gap: 3, padding: { top: 1, bottom: 1, left: 1, right: 1 } };
+		// What each driver makes of a page, up to packing it. One SP label for each paper direction.
+		const rigs: { name: string; family: 'sp' | 'g' | 't5080'; label: LabelSpec; sent(page: { width: number; height: number; data: Uint8Array }): Grid }[] = [
+			...[pick(sp, '1842'), sp.find((l) => l.paperDirection === 1 && l.lengthMm >= 40 && l.widthMm >= 40)!].map((label) => ({
+				name: `SP, paper direction ${label.paperDirection}`,
+				family: 'sp' as const,
+				label,
+				sent: (page: { width: number; height: number; data: Uint8Array }) => composeSpCanvas(page, label)
+			})),
+			{ name: 'G', family: 'g', label: pick(catalog('g'), '118005'), sent: (page) => gRaster(gCanvas(page, pick(catalog('g'), '118005'), { dpmm: 8 }), pick(catalog('g'), '118005'), { dpmm: 8, headDots: 96 }) },
+			{ name: 'T50, 70 mm wide', family: 't5080', label: t50, sent: (page) => t5080Raster(page, t50, 384) }
+		];
+		let seed = 7;
+		const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+		for (const { name, family, label, sent } of rigs) {
+			const silent: string[] = [];
+			const groundless: string[] = [];
+			let lost = 0;
+			const N = 48;
+			for (let i = 0; i < N; i++) {
+				const rotation = ROTATIONS[i % 4];
+				const orientation = i % 8 < 4 ? 'landscape' : 'portrait';
+				const [W, H] = (label.lengthMm >= label.widthMm) === (orientation === 'landscape') ? [label.lengthMm, label.widthMm] : [label.widthMm, label.lengthMm];
+				const [w, h] = rotation % 180 ? [7, 12] : [12, 7];
+				// Anywhere from half off one side to half off the other.
+				const el = { format: 'ean8' as const, value: '96385074', showText: i % 3 > 0, rotation, w, h, x: random() * W - w / 2, y: random() * H - h / 2 };
+				await call('design', family, label, orientation, el);
+				const said = (await call('notes')).filter((n) => n.includes('printable part'));
+				const { page: p, hasBarcode } = await call('pressPrint');
+				if (hasBarcode !== true) silent.push('the driver isn’t told that there is a barcode');
+				const g = sent({ width: p.width, height: p.height, data: Uint8Array.from(p.dots, Number) });
+				const readable = (await read({ width: g.cols, height: g.rows, dots: g.data.join('') })).some((f) => f.text === el.value);
+				if (!readable) lost++;
+				const where = `${orientation} ${rotation}° at ${el.x.toFixed(1)}, ${el.y.toFixed(1)}`;
+				if (!readable && !said.length) silent.push(where);
+				if (readable && said.some((n) => n.includes('won’t scan'))) groundless.push(where);
+			}
+			check(name.padEnd(20), !silent.length && !groundless.length && lost > 0, silent.length || groundless.length ? `cut without a warning: ${silent.slice(0, 5).join('; ') || 'none'}; warned for nothing: ${groundless.slice(0, 5).join('; ') || 'none'}` : `${lost} of ${N} cut so that they can't be read, all with a warning`);
+		}
+		await call('design', 'sp', rigs[0].label, 'landscape', { format: 'ean13', value: '4006381333930' });
+		const bad = await call('pressPrint');
+		check('a page whose only barcode is refused', bad.hasBarcode === false && !bad.page.dots.includes('1'), 'blank, and not announced as a barcode');
+	}
+
+	console.log('\nIn the editor');
+	{
+		const label = (lengthMm: number, widthMm: number, id: string): LabelSpec => ({ id, name: id, text: '', lengthMm, widthMm, paperDirection: 1, paperType: 1, gap: 3, padding: { top: 1, bottom: 1, left: 1, right: 1 } });
+		const start = () => call('design', 't5080', label(60, 40, 'a'), 'landscape', {});
+		const got: string[] = [];
+		const cases: [string | null, Format[], string][] = [
+			// Typed content stays, even when it happens to be a sample; the untouched sample makes way for one that fits.
+			['12345678', ['code39'], '12345678'],
+			['12345678', ['ean13'], '12345678'],
+			[null, ['ean13'], '4006381333931'],
+			[null, ['code39', 'ean13', 'codabar'], '4006381333931']
+		];
+		for (const [typed, formats, wanted] of cases) {
+			await start();
+			const value = await call('switchFormat', typed, ...formats);
+			if (value !== wanted) got.push(`${typed ?? 'the sample'} to ${formats.join(', ')} gives ${value}, not ${wanted}`);
+		}
+		check('content after choosing another format', !got.length, got.join('; ') || `${cases.length} of ${cases.length}`);
+
+		const small = await call('shrink', label(80, 80, 'big'), label(40, 12, 'small'), { format: 'ean8', value: '96385074', x: 2, y: 20, w: 76, h: 1 });
+		check('made too low by a smaller label', !small.ink && small.notes.some((n) => n.includes('at least 1 mm high')), `${small.h} mm: ${small.notes.join(' ')}`);
 	}
 
 	console.log('\nContent the format can’t hold, which must be explained and leave the label blank');

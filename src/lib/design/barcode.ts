@@ -83,10 +83,10 @@ export function encodeBarcode(format: BarcodeFormat, value: string): EncodedBarc
 			return code;
 		}
 		if (format === 'code39') {
-			const upper = content.toUpperCase();
-			const allowed = /[0-9A-Z\-. $/+%]/;
-			const bad = strangers(upper, allowed);
+			// Checked as typed: in capitals, ß would pass as SS and the ligature ﬁ as FI.
+			const bad = strangers(content, /[0-9A-Za-z\-. $/+%]/);
 			if (bad) return { error: `${label} can't hold ${bad}.` };
+			const upper = content.toUpperCase();
 			return { ...run(format, upper), note: upper === content ? undefined : `Code 39 only has capital letters, so this scans as ${upper}` };
 		}
 		if (format === 'codabar') {
@@ -131,28 +131,50 @@ const sizeFor = (modules: number, dots: number, dpmm: number) => Math.ceil(((mod
 /** What the inspector calls that size. */
 const wide = (spec: BarcodeSpec) => (spec.rotation === 90 || spec.rotation === 270 ? 'high' : 'wide');
 
-/** Fit a code into a box `widthMm` wide (along the code) at `dpmm` dots per mm, or say why it doesn't. */
-export function layoutBarcode(spec: BarcodeSpec, widthMm: number, dpmm: number): BarcodeLayout | { error: string } {
+/** Lowest box a code is drawn in, in mm: the lowest the editor lets one be drawn. Scaling a design can make it lower. */
+const MIN_HEIGHT_MM = 1;
+
+/** Fit a code into a box of `size` mm (`w` along the code) at `dpmm` dots per mm, or say why it doesn't. */
+export function layoutBarcode(spec: BarcodeSpec, size: { w: number; h: number }, dpmm: number): BarcodeLayout | { error: string } {
 	const code = encodeBarcode(spec.format, spec.value);
 	if ('error' in code) return code;
 	const [lead, trail] = BARCODE_FORMATS[spec.format].quiet;
 	const modules = lead + code.bars.length + trail;
-	const dots = Math.floor((widthMm * dpmm - SPARE_DOTS) / modules + 1e-6);
+	const dots = Math.floor((size.w * dpmm - SPARE_DOTS) / modules + 1e-6);
 	if (dots < 1) return { error: `No room for this content: the box has to be at least ${sizeFor(modules, 1, dpmm)} mm ${wide(spec)}, better ${sizeFor(modules, 2, dpmm)} mm.` };
+	if (size.h < MIN_HEIGHT_MM - 1e-6) return { error: `No room for the bars: the box has to be at least ${MIN_HEIGHT_MM} mm ${wide(spec) === 'wide' ? 'high' : 'wide'}.` };
 	return { ...code, dots, lead, modules };
 }
 
-/** Where the first bar starts and the last one ends in a box `widthMm` wide, in mm. */
-export function barsExtent(layout: BarcodeLayout, widthMm: number, dpmm: number): [number, number] {
-	const mod = layout.dots / dpmm;
-	const start = (widthMm - layout.modules * mod) / 2 + layout.lead * mod;
-	return [start, start + layout.bars.length * mod];
+/** Space in mm between the sides of a code's box and the edges of what is printed; negative where the box sticks out. */
+export interface Room {
+	/** Before the first bar and after the last. */
+	start: number;
+	end: number;
+	top: number;
+	bottom: number;
 }
 
-/** Things that will print but may not scan. `cut` says that some bars lie where nothing is printed. */
-export function barcodeWarnings(spec: BarcodeSpec & { invert?: boolean }, layout: BarcodeLayout, dpmm: number, cut: boolean): string[] {
+/** What the edge of the printed area takes off the bars: whole bars at an end, most of their height, or nothing that matters. */
+function cutOff(showText: boolean, layout: BarcodeLayout, size: { w: number; h: number }, room: Room, dpmm: number): 'ends' | 'height' | null {
+	const mod = layout.dots / dpmm;
+	const before = (size.w - layout.modules * mod) / 2 + layout.lead * mod;
+	const after = size.w - before - layout.bars.length * mod;
+	// Half a dot of play for the move onto the dot grid.
+	const play = 0.5 / dpmm;
+	if (room.start + before < -play || room.end + after < -play) return 'ends';
+	// The text takes up to about a third of the box, at the bottom.
+	const high = showText ? size.h * 0.65 : size.h;
+	const printed = Math.min(high, size.h + room.bottom) - Math.max(0, -room.top);
+	return printed < high / 2 ? 'height' : null;
+}
+
+/** Things that will print but may not scan, for a code in a box of `size` mm with `room` around it. */
+export function barcodeWarnings(spec: BarcodeSpec & { showText: boolean; invert?: boolean }, layout: BarcodeLayout, size: { w: number; h: number }, room: Room, dpmm: number): string[] {
 	const out: string[] = [];
-	if (cut) out.push('Some of the bars are outside the printable part of the label, so this won’t scan. Move the barcode or make it smaller.');
+	const cut = cutOff(spec.showText, layout, size, room, dpmm);
+	if (cut === 'ends') out.push('Some of the bars are outside the printable part of the label, so this won’t scan. Move the barcode or make it smaller.');
+	if (cut === 'height') out.push('Most of the height of the bars is outside the printable part of the label, so this may not scan. Move the barcode.');
 	if (layout.dots < 2)
 		out.push(`The thinnest bars are one dot (${(1 / dpmm).toFixed(2)} mm), too fine for many scanners. Make the box at least ${sizeFor(layout.modules, 2, dpmm)} mm ${wide(spec)}.`);
 	if (spec.format === 'itf' && layout.text.length < 6) out.push('Many scanners ignore ITF codes with fewer than 6 digits.');
