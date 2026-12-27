@@ -23,7 +23,7 @@ import {
 import { prepareAssets } from '../../src/lib/design/render';
 import { editor } from '../../src/lib/stores/editor.svelte';
 import type { LabelSpec } from '../../src/lib/printer/types';
-import { LIMITS, LOOKALIKES } from './losses';
+import { LIMITS, LOOKALIKES, NO_LATIN } from './losses';
 
 export interface Case {
 	name: string;
@@ -146,6 +146,16 @@ export const CASES: Case[] = [
 				lineHeight: 1.45
 			});
 			text('Georgia', [4.733, 61.379, 40.3, 10.9], { fit: false, size: 18, font: 'Georgia', bold: false });
+		}
+	},
+	{
+		name: NO_LATIN,
+		async build() {
+			await start('5512');
+			text('שלום', [3.119, 2.713, 43.3, 14.1], { font: 'Merriweather' });
+			text('Привет', [3.377, 19.219, 42.9, 13.7], { font: 'Caveat', valign: 'top' });
+			text('Склад', [3.613, 35.377, 41.7, 9.3], { font: 'Roboto Condensed', fit: false, size: 17, valign: 'bottom' });
+			table([[cell('שלום'), cell('עולם', 'right')], [cell('温度', 'center'), cell('湿度')]], [3.219, 47.713, 43.1, 21.9], { font: 'Roboto Mono', size: 13 });
 		}
 	},
 	{

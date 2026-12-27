@@ -29,9 +29,10 @@ const fontSpec = (el: Pick<TextElement, 'font' | 'bold'> & { italic?: boolean },
 export async function prepareAssets(design: Design): Promise<void> {
 	const jobs: Promise<unknown>[] = [];
 	for (const el of design.elements) {
-		// Fonts load by character range, and tilted and curved text is laid out by the font's "H" (curve.ts).
-		if (el.type === 'text') jobs.push(document.fonts.load(fontSpec(el, 20), isShaped(el) ? `H ${el.text}` : el.text || 'A'));
-		else if (el.type === 'table') jobs.push(document.fonts.load(fontSpec(el, 20), el.cells.flat().map((c) => c.text).join('') || 'A'));
+		// Lines are placed by the font's "Hg" whatever they say (verticalLayout; curve.ts goes by the
+		// "H"). Fonts load by character range, so text the font lacks, e.g. Hebrew, wouldn't load it.
+		if (el.type === 'text') jobs.push(document.fonts.load(fontSpec(el, 20), `Hg${el.text}`));
+		else if (el.type === 'table') jobs.push(document.fonts.load(fontSpec(el, 20), `Hg${el.cells.flat().map((c) => c.text).join('')}`));
 		else if (el.type === 'icon') jobs.push(loadIcons());
 		else if (el.type === 'image') jobs.push(loadImage(el.src).catch(() => {}));
 	}

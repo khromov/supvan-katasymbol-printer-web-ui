@@ -17,6 +17,12 @@ export interface TemplateFile {
 export const LOOKALIKES = 'two pictures alike at both ends';
 
 /**
+ * Name of the case whose text has no Latin letters. Fonts load by character range, so in a new browser
+ * its Hebrew and Chinese, which the fonts lack, load nothing of the font that their lines are placed by.
+ */
+export const NO_LATIN = 'text without Latin letters';
+
+/**
  * Name of the case with tilted and curved text that once went wrong. The test looks at its second
  * element (wrapped by the app) and its third (one Hebrew word) more closely.
  */

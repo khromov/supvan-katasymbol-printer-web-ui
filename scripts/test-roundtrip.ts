@@ -25,7 +25,7 @@ import zlib from 'node:zlib';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createServer } from 'vite';
 import { Chrome, type Page } from './roundtrip/chrome.ts';
-import { LIMITS, LOOKALIKES, LOSSES, type TemplateFile } from './roundtrip/losses.ts';
+import { LIMITS, LOOKALIKES, LOSSES, NO_LATIN, type TemplateFile } from './roundtrip/losses.ts';
 import type * as InPage from './roundtrip/page.ts';
 
 /** How a design looks, or why it can't be seen. */
@@ -362,6 +362,18 @@ async function run(chrome: Chrome, url: string) {
 		const parts = typeof word === 'string' ? 0 : patches(word);
 		check('letters on a tight curve stay whole', parts === 4, `${parts} patches of ink for 4 Hebrew letters`);
 	} else check(LIMITS, false, 'not drawn');
+
+	// Nor this: both sides are drawn alike when neither has loaded all of a font.
+	console.log('\nText drawn before anything else has loaded its fonts, which must look as it does later');
+	if (exported.has(NO_LATIN)) {
+		const { text } = exported.get(NO_LATIN)!;
+		const page = await openApp(chrome, url);
+		const differ = await call(page, 'fontDiffs', text);
+		await page.close();
+		const { elements } = JSON.parse(text) as TemplateFile;
+		const wrong = differ.flatMap((n, i) => (n ? [`${elements[i].type} in ${elements[i].font}: ${n} dots differ`] : []));
+		check(NO_LATIN.padEnd(38), !wrong.length && differ.length > 0, wrong.join('; ') || `${differ.length} of ${differ.length} the same`);
+	} else check(NO_LATIN, false, 'not exported');
 
 	// The round trip can't see this one: a picture drawn as another one is drawn so on both sides.
 	console.log('\nPictures whose data is alike at both ends, which must not be drawn as each other');
