@@ -73,7 +73,7 @@ function distortion(label: LabelSpec, dpmm: number, headDots: number): string | 
 	const inside = [dots(label.lengthMm - p.left - p.right, dpmm), dots(label.widthMm - p.top - p.bottom, dpmm)];
 	const [length, width] = wrap ? inside.reverse() : inside;
 	const expected = length * Math.min(width, headDots);
-	return printed === expected || width > headDots ? null : `${printed} dots print instead of ${expected}`;
+	return printed === expected ? null : `${printed} dots print instead of ${expected}`;
 }
 
 for (const [dpmm, heads] of [[8, [96, 176]], [11.8, [246, 288]]] as const) {
