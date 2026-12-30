@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { CircleAlert, CircleCheck, Download, FolderOpen, Pencil, Save, Trash2, Upload, X } from 'lucide-static';
+	import { CircleAlert, CircleCheck, Download, FolderOpen, Pencil, Save, Search, Trash2, Upload, X } from 'lucide-static';
 	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { editor } from '../stores/editor.svelte';
@@ -8,10 +8,31 @@
 	let name = $state('');
 	let renaming = $state<string | null>(null);
 	let renameValue = $state('');
+	let query = $state('');
+	/** Height of the unfiltered list, kept while filtering so the dialog doesn't jump at every key. */
+	let fullHeight = $state(0);
 	let fileInput: HTMLInputElement;
 	let nameInput: HTMLInputElement;
+	let filterInput = $state<HTMLInputElement>();
 
 	const taken = $derived(name.trim() ? templates.byName(name) : undefined);
+
+	/** Lower case, with sizes written one way: "40 × 30 mm", "40*30" and "40x30" are the same. */
+	const normalize = (s: string) =>
+		s
+			.toLowerCase()
+			.replace(/(\d)\s*mm\b/g, '$1')
+			.replace(/(\d)\s*[x×*]\s*(?=\d|$)/g, '$1x');
+
+	/** The words of the filter; a template has to match all of them, by name or by size. */
+	const words = $derived(normalize(query).split(/\s+/).filter(Boolean));
+	const shown = $derived(
+		templates.sorted.filter((t) => {
+			const name = normalize(t.name);
+			const { lengthMm: a, widthMm: b } = t.label;
+			return words.every((w) => name.includes(w) || `${a}x${b}`.startsWith(w) || `${b}x${a}`.startsWith(w));
+		})
+	);
 
 	onMount(() => {
 		templates.error = null;
@@ -27,7 +48,9 @@
 	function save() {
 		if (!name.trim()) return;
 		if (taken && !confirm(`Replace the template "${taken.name}" with the current design?`)) return;
-		if (templates.save(name)) name = '';
+		if (!templates.save(name)) return;
+		name = '';
+		query = ''; // the filter could hide what was just saved
 	}
 
 	function overwrite(t: Template) {
@@ -36,6 +59,17 @@
 
 	function remove(t: Template) {
 		if (confirm(`Delete the template "${t.name}"?`)) templates.remove(t.id);
+	}
+
+	async function removeAll() {
+		// Read before asking: what another tab saves while the question is up isn't part of the answer.
+		const ids = templates.list.map((t) => t.id);
+		const what = ids.length === 1 ? 'your only template' : `all ${ids.length} templates`;
+		if (!confirm(`Delete ${what}? This can't be undone. To keep a copy, cancel and use "Export all templates" first.`)) return;
+		// Chrome only shows this page what another tab stored meanwhile once the question is gone.
+		await new Promise((r) => setTimeout(r));
+		templates.removeAll(ids);
+		nameInput.focus();
 	}
 
 	function startRename(t: Template) {
@@ -49,11 +83,22 @@
 		renaming = null;
 	}
 
-	function onFile(e: Event) {
+	async function onFile(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = '';
-		if (file) void templates.importFile(file);
+		if (!file) return;
+		await templates.importFile(file);
+		if (templates.notice) query = ''; // the filter could hide what was just added
+	}
+
+	function keepHeight(h: number | undefined) {
+		if (h && !words.length) fullHeight = h;
+	}
+
+	function clearFilter() {
+		query = '';
+		filterInput?.focus();
 	}
 
 	const date = (ms: number) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -96,8 +141,22 @@
 		{/if}
 
 		{#if templates.list.length}
-			<ul class="list">
-				{#each templates.sorted as t (t.id)}
+			<div class="search">
+				<Icon svg={Search} size={15} />
+				<input
+					bind:this={filterInput}
+					bind:value={query}
+					placeholder="Filter by name or size, e.g. 40x30"
+					aria-label="Filter templates"
+					onkeydown={(e) => e.key === 'Escape' && query && (e.stopPropagation(), (query = ''))}
+				/>
+				{#if query}
+					<span class="count" role="status">{shown.length} of {templates.list.length}</span>
+					<button class="clear" onclick={clearFilter} aria-label="Clear filter"><Icon svg={X} size={14} /></button>
+				{/if}
+			</div>
+			<ul class="list" style:flex-basis={words.length ? `${fullHeight}px` : 'auto'} bind:clientHeight={null, keepHeight}>
+				{#each shown as t (t.id)}
 					<li>
 						{#if renaming === t.id}
 							<form class="rename" onsubmit={finishRename}>
@@ -128,6 +187,8 @@
 							<button class="btn sm icon ghost danger" onclick={() => remove(t)} title="Delete"><Icon svg={Trash2} size={15} /></button>
 						</div>
 					</li>
+				{:else}
+					<li class="none">No templates match “{query.trim()}”.</li>
 				{/each}
 			</ul>
 		{:else}
@@ -138,6 +199,14 @@
 			<button class="btn sm" onclick={() => fileInput.click()} title="Open a file exported from this app: one template, or all templates"><Icon svg={Upload} size={14} /> Import file…</button>
 			<button class="btn sm" onclick={() => templates.exportAll()} disabled={!templates.list.length} title={templates.list.length ? 'Download every template in one file' : 'No templates to export yet'}>
 				<Icon svg={Download} size={14} /> Export all templates
+			</button>
+			<button
+				class="btn sm danger"
+				onclick={removeAll}
+				disabled={!templates.list.length || !!words.length}
+				title={!templates.list.length ? 'No templates to delete' : words.length ? 'Clear the filter to delete all templates' : 'Delete every template kept in this browser'}
+			>
+				<Icon svg={Trash2} size={14} /> Delete all templates
 			</button>
 		</div>
 		<input type="file" accept=".json,application/json" bind:this={fileInput} onchange={onFile} hidden />
@@ -154,6 +223,8 @@
 		inset: 0;
 		z-index: 50;
 		display: grid;
+		/* Not wider than the screen, however long the names in the list are. */
+		grid-template-columns: minmax(0, 1fr);
 		place-items: center;
 		padding: 16px;
 		background: color-mix(in oklab, var(--bg), transparent 30%);
@@ -215,6 +286,45 @@
 		color: var(--ok);
 	}
 
+	.search {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+		height: 36px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		color: var(--muted);
+	}
+
+	.search:focus-within {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 3px var(--accent-soft);
+	}
+
+	.search input {
+		flex: 1;
+		min-width: 0;
+		border: 0;
+		outline: none;
+		background: transparent;
+		color: var(--text);
+	}
+
+	.count {
+		font-size: 12px;
+		white-space: nowrap;
+	}
+
+	.clear {
+		display: inline-flex;
+		padding: 2px;
+		border: 0;
+		background: transparent;
+		color: var(--muted);
+	}
+
 	.list {
 		list-style: none;
 		margin: 0;
@@ -234,8 +344,14 @@
 		border-radius: 9px;
 	}
 
-	li:hover {
+	li:not(.none):hover {
 		background: var(--panel-2);
+	}
+
+	.none {
+		padding: 9px 10px;
+		color: var(--muted);
+		font-size: 13px;
 	}
 
 	.open {

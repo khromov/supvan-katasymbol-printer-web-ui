@@ -202,6 +202,11 @@ class TemplatesStore {
 		this.write(this.fresh().filter((t) => t.id !== id));
 	}
 
+	/** Delete the templates with these ids. One another tab saved since they were listed stays. */
+	removeAll(ids: string[]) {
+		this.write(this.fresh().filter((t) => !ids.includes(t.id)));
+	}
+
 	/** Open a template in the editor (undo brings the previous design back). */
 	apply(id: string) {
 		const t = this.list.find((x) => x.id === id);
