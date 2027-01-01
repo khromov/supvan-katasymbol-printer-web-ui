@@ -21,16 +21,18 @@
 	const normalize = (s: string) =>
 		s
 			.toLowerCase()
-			.replace(/(\d)\s*mm\b/g, '$1')
+			.replace(/(\d)\s*mm(?=x|\b)/g, '$1')
 			.replace(/(\d)\s*[x×*]\s*(?=\d|$)/g, '$1x');
 
+	const typed = $derived(query.trim().toLowerCase());
 	/** The words of the filter; a template has to match all of them, by name or by size. */
 	const words = $derived(normalize(query).split(/\s+/).filter(Boolean));
 	const shown = $derived(
 		templates.sorted.filter((t) => {
-			const name = normalize(t.name);
+			// As written too: "5m" is in "Cable 5mm", but not once the mm is gone.
+			const name = `${t.name.toLowerCase()}\n${normalize(t.name)}`;
 			const { lengthMm: a, widthMm: b } = t.label;
-			return words.every((w) => name.includes(w) || `${a}x${b}`.startsWith(w) || `${b}x${a}`.startsWith(w));
+			return name.includes(typed) || words.every((w) => name.includes(w) || `${a}x${b}`.startsWith(w) || `${b}x${a}`.startsWith(w));
 		})
 	);
 
@@ -63,13 +65,13 @@
 
 	async function removeAll() {
 		// Read before asking: what another tab saves while the question is up isn't part of the answer.
-		const ids = templates.list.map((t) => t.id);
-		const what = ids.length === 1 ? 'your only template' : `all ${ids.length} templates`;
+		const asked = templates.list;
+		const what = asked.length === 1 ? 'your only template' : `all ${asked.length} templates`;
 		if (!confirm(`Delete ${what}? This can't be undone. To keep a copy, cancel and use "Export all templates" first.`)) return;
 		// Chrome only shows this page what another tab stored meanwhile once the question is gone.
 		await new Promise((r) => setTimeout(r));
-		templates.removeAll(ids);
-		nameInput.focus();
+		templates.removeAll(asked);
+		nameInput?.focus(); // gone if the dialog was closed in that moment
 	}
 
 	function startRename(t: Template) {
@@ -350,6 +352,7 @@
 
 	.none {
 		padding: 9px 10px;
+		overflow-wrap: anywhere;
 		color: var(--muted);
 		font-size: 13px;
 	}
@@ -415,6 +418,18 @@
 	.note {
 		font-size: 12px;
 		color: var(--faint);
+	}
+
+	/* Too short for a list that scrolls on its own: the whole dialog scrolls instead. */
+	@media (max-height: 600px) {
+		.card {
+			overflow-y: auto;
+		}
+
+		.list {
+			min-height: auto;
+			overflow: visible;
+		}
 	}
 
 	@media (max-width: 480px) {
