@@ -10,7 +10,7 @@ Design and print labels on Katasymbol / Supvan label printers straight from the 
 A web replacement for the KatasymbolEditor desktop app: add text, icons (all ~1,850 Lucide icons,
 searchable), QR codes, barcodes, shapes, images and tables, tilt text or run it along an arc or around an
 ellipse, edit the label in portrait or landscape, see exactly which dots will print, and print. Designs can be saved as named templates in the browser
-(**Templates** in the header) and exported to / imported from `.json` files.
+(**Templates** in the header), filtered by name or size, and exported to / imported from `.json` files.
 
 ```sh
 npm install
