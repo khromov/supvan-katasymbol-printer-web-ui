@@ -47,29 +47,38 @@
 		return () => window.removeEventListener('keydown', onKey);
 	});
 
-	function save() {
+	/**
+	 * confirm(), then a moment for the page to catch up: it stands still while the question is up, and
+	 * Chrome only shows it what another tab stored meanwhile afterwards. Changing the list before that
+	 * would write over it.
+	 */
+	async function ask(question: string): Promise<boolean> {
+		if (!confirm(question)) return false;
+		await new Promise((r) => setTimeout(r));
+		return true;
+	}
+
+	async function save() {
 		if (!name.trim()) return;
-		if (taken && !confirm(`Replace the template "${taken.name}" with the current design?`)) return;
+		if (taken && !(await ask(`Replace the template "${taken.name}" with the current design?`))) return;
 		if (!templates.save(name)) return;
 		name = '';
 		query = ''; // the filter could hide what was just saved
 	}
 
-	function overwrite(t: Template) {
-		if (confirm(`Replace "${t.name}" with the current design?`)) templates.overwrite(t.id);
+	async function overwrite(t: Template) {
+		if (await ask(`Replace "${t.name}" with the current design?`)) templates.overwrite(t);
 	}
 
-	function remove(t: Template) {
-		if (confirm(`Delete the template "${t.name}"?`)) templates.remove(t.id);
+	async function remove(t: Template) {
+		if (await ask(`Delete the template "${t.name}"?`)) templates.remove(t.id);
 	}
 
 	async function removeAll() {
 		// Read before asking: what another tab saves while the question is up isn't part of the answer.
 		const asked = templates.list;
 		const what = asked.length === 1 ? 'your only template' : `all ${asked.length} templates`;
-		if (!confirm(`Delete ${what}? This can't be undone. To keep a copy, cancel and use "Export all templates" first.`)) return;
-		// Chrome only shows this page what another tab stored meanwhile once the question is gone.
-		await new Promise((r) => setTimeout(r));
+		if (!(await ask(`Delete ${what}? This can't be undone. To keep a copy, cancel and use "Export all templates" first.`))) return;
 		templates.removeAll(asked);
 		nameInput?.focus(); // gone if the dialog was closed in that moment
 	}
