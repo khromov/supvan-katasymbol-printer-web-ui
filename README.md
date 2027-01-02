@@ -97,8 +97,8 @@ one LZMA stream per 332-column buffer, and a paper pull-back so printing starts 
   3.9.16) only has **Bluetooth LE**, and the BLE link follows it: any of five GATT services, writes
   without response where the printer allows them, a reply expected after every data frame, only
   status requests retried, and the iOS app's firmware workaround for frame markers inside a write.
-- The E11 and E12 have their own drivers (see below). The E16/T16/A16 use another protocol; they
-  are refused with a message rather than taken for a T50/T80.
+- The E11 and E12 have their own drivers (see below). The E16/T16/A16 share this one with
+  a different job sequence (see below).
 - The loaded tape is read from the printer (its RFID serial is the catalog ID), so auto-detection
   follows the tape.
 - There is no USB data connection (the port only charges).
@@ -123,6 +123,20 @@ iOS app does, read from its disassembly. To redo the comparison with SUPRINT:
 ```sh
 scripts/suprint-oracle/run.sh SUPRINT_1.5.0.xapk   # needs a JDK, dex2jar and python3
 ```
+
+## Bluetooth (E16 / T16 / A16)
+
+The E16 (`T0053…`–`T0055…`, `T0105…`–`T0107…`, `T0122…`, `T0123…`) uses the same tapes,
+head and print buffers as the E10, so it is part of the `t15` family; `T15BtDriver` takes `process: 16` for
+it. The job sequence follows [CcHhDdOo/katasymbol-e16](https://github.com/CcHhDdOo/katasymbol-e16), a Python
+driver tested on real E16s over classic Bluetooth: density and device check before START, no wait for
+"printing", 48 columns of paper back on any tape, and one job per label. `npm run test:t15` covers it in
+emulation.
+
+**Tested on an E16** (Bluetooth name `T0123A…`) from Chrome on macOS, over Bluetooth LE (the default; service
+`e0ff`, write `ffe9` without response, notify `ffe1`, every data frame answered) and over classic Bluetooth
+(`?bt=serial`). If the printer is missing from the Bluetooth LE chooser, remove it from the system's Bluetooth
+settings and disconnect other devices, then try again.
 
 ## Bluetooth LE (E11)
 
@@ -205,6 +219,7 @@ SUPRINT Android app. Models listed only in SupvanEditor are not hardware-tested:
 | TP (`tp`, `tp86a`) | TP76i, TP80A, TP86A, TP96, TP56, TP66i, TP76E, TP86E, TP90, XT/CT variants | Byte-identical encoders and full-job report streams in simulation; not hardware-tested                         |
 | G (`g`)            | G11 Pro, G15 Pro, G15 MPro, G15 Max, Q15 Pro, G18 Pro, G21, G21 Pro/Plus, G25, G25M, G25 Plus, Q25, G28, G28 Pro/Plus, CG/XG variants | Byte-identical at 203 dpi; 300 dpi (G25/G28) geometry is a best effort because the official code crashes there; `npm run test:g` checks that designs print dot for dot |
 | E10/T10 (`t15`)    | E10, T10, T10A, T11, T12, T10 Plus, T10 Pro, T1, A10 Plus, A10 Pro (Bluetooth only) | Ported from SUPRINT 1.5.0 (classic Bluetooth) and the iOS app (BLE); same bytes as SUPRINT in emulation; printed on an E10 over BLE (macOS Chrome) and classic Bluetooth (Android Chrome) |
+| E16 (`t15`)        | E16, T16, A16 (Bluetooth only)                                 | Job sequence from the Python driver katasymbol-e16 (tested on E16s); printed on an E16 over BLE and classic Bluetooth (macOS Chrome); T16 and A16 not hardware-tested |
 | E11 (`e11`)        | E11 (Bluetooth LE only)                                        | Ported from Katasymbol 1.4.29 / SUPRINT 1.5.0 (`G15Print`); same bytes as SUPRINT in emulation; not hardware-tested |
 | E12 (`e12`)        | E12 (Bluetooth LE only)                                        | Ported from supvan-e12 (Python, tested on an E12); buffers identical to it; emulated jobs pass; not yet printed from the browser |
 
