@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { familyFromBluetoothName, modelNameFromBluetoothName, unsupportedBluetoothModel } from '../src/lib/printer/devices.ts';
+import { familyFromBluetoothName, modelNameFromBluetoothName, usesT16Process } from '../src/lib/printer/devices.ts';
 import { encodeT15Job, t15Compress, t15HeadRate, t15Raster, T15BtDriver, T15_OFFSET, type T15Link } from '../src/lib/printer/families/t15.ts';
 import type { Bitmap, LabelSpec, PrinterStatus } from '../src/lib/printer/types.ts';
 import { T15Emulator } from './t15-emulator.ts';
@@ -100,6 +100,7 @@ function material(o: { sn: number; type: number; height: number; width: number; 
 }
 
 const E = 'T0126E2507010001';
+const E16 = 'T0105A2401010001';
 const SCENARIOS: Scenario[] = [
 	{ kind: 'print', name: 'basic', device: E, lengthMm: 40, pages: [framed(40, 10)], density: 4 },
 	{ kind: 'print', name: 'long-copies-no-e', device: 'T0010A2409000001', lengthMm: 100, pages: [framed(100, 60)], copies: 2, density: 7 },
@@ -131,7 +132,13 @@ const SCENARIOS: Scenario[] = [
 	{ kind: 'print', name: 'spp-silent-density', device: E, lengthMm: 30, pages: [framed(30, 2)], density: 3, silent: [0xc9, 0xba], check: sent({ c9: 2, ba: 2 }) },
 	{ kind: 'print', name: 'cover-open', device: E, lengthMm: 30, pages: [framed(30, 2)], density: 4, status: [0, 0, 0x08, 0], expectError: 'Cover is open', check: sent({ 13: 0 }) },
 	// The app would take any offset; the print settings only offer -9..9, so the driver clamps.
-	{ kind: 'print', name: 'offset-clamp', device: E, lengthMm: 30, pages: [framed(30, 12)], density: 4, offsetX: 20, offsetY: -30, oracle: false }
+	{ kind: 'print', name: 'offset-clamp', device: E, lengthMm: 30, pages: [framed(30, 12)], density: 4, offsetX: 20, offsetY: -30, oracle: false },
+	// The E16 (printing process 16): density and check before START, a 48-column lead on any tape, one job per label.
+	{ kind: 'print', name: 'e16-spp-die-cut', device: E16, lengthMm: 40, pages: [framed(40, 10)], density: 4, dieCut: true, oracle: false, check: e16Job(110, 48 - 9) },
+	{ kind: 'print', name: 'e16-ble-die-cut', link: 'ble', device: E16, lengthMm: 40, pages: [framed(40, 10)], density: 4, dieCut: true, check: e16Job(110, 48 - 9) },
+	{ kind: 'print', name: 'e16-ble-two-buffers', link: 'ble', device: E16, lengthMm: 83, pages: [noise(83, 0, 42)], density: 2, check: e16Job(90, 48) },
+	{ kind: 'print', name: 'e16-ble-copies', link: 'ble', device: E16, lengthMm: 40, pages: [framed(40, 10)], copies: 3, density: 4, dieCut: true, check: sent({ 13: 3, ba: 3 }) },
+	{ kind: 'print', name: 'e16-cover-open', link: 'ble', device: E16, lengthMm: 30, pages: [framed(30, 2)], density: 4, status: [0, 0, 0x08, 0], expectError: 'Cover is open', check: sent({ 13: 0 }) }
 ];
 
 /** In the oracle: classic Bluetooth without faults. */
@@ -141,6 +148,14 @@ const inOracle = (s: Scenario) => s.kind !== 'print' || (s.oracle !== false && (
 function blePacing(o: Outcome) {
 	const bad = o.writes.filter((w) => w.length !== 16 && w.length !== 128);
 	if (bad.length) throw new Error(`BLE write of ${bad[0].length} bytes`);
+}
+function e16Job(headRate: number, paperBack: number) {
+	return (o: Outcome) => {
+		const order = o.events.filter((e) => !/^cmd (11|5c|10) /.test(e)).join(', ');
+		const want = `cmd c9 ${headRate} 0, cmd 12 0 0, cmd 13 0 0, cmd ba ${paperBack} 0`;
+		if (order !== want) throw new Error(`sent ${order}, expected ${want}`);
+		blePacing(o);
+	};
 }
 /** After a failed transfer the job must be stopped (STOP_PRINT, 0x14). */
 function stopped(o: Outcome) {
@@ -191,7 +206,7 @@ const label = (s: PrintScenario): LabelSpec => ({
 
 async function run(s: Scenario, compress?: (buf: Uint8Array) => Uint8Array): Promise<Outcome> {
 	const emu = new T15Emulator(s.device);
-	const driver = new T15BtDriver(emu, s.device, s.kind === 'print' ? s.link : 'spp');
+	const driver = new T15BtDriver(emu, s.device, s.kind === 'print' ? s.link : 'spp', usesT16Process(s.device) ? 16 : 15);
 	if (compress) driver.compress = compress;
 	const out: Outcome = { writes: emu.writes, events: emu.events, buffers: emu.buffers };
 	if (s.kind === 'print') {
@@ -222,11 +237,18 @@ async function run(s: Scenario, compress?: (buf: Uint8Array) => Uint8Array): Pro
 
 /** Rebuild what each label prints from the decoded buffers and compare it with the intended dots. */
 function checkPrinted(s: PrintScenario, o: Outcome) {
+	const isT16 = usesT16Process(s.device);
+	const copies = s.copies ?? 1;
+	if (isT16 && copies > 1) {
+		const perCopy = o.buffers.length / copies;
+		for (let c = 0; c < copies; c++) checkPrinted({ ...s, copies: 1 }, { ...o, buffers: o.buffers.slice(c * perCopy, (c + 1) * perCopy) });
+		return;
+	}
 	const clamp = (v = 0) => Math.max(-T15_OFFSET.max, Math.min(T15_OFFSET.max, v));
 	const adjust = { left: clamp(s.offsetX), top: clamp(s.offsetY) };
 	const labels = Array.from({ length: s.copies ?? 1 }, () => s.pages).flat();
 	const rasters = labels.map((p) => t15Raster(p, adjust));
-	const job = encodeT15Job(rasters, { density: s.density, dieCut: s.dieCut, paperGap: s.paperGap ?? 3, cutMode: s.cut ?? 0, avoidFrameMarkers: s.link === 'ble' });
+	const job = encodeT15Job(rasters, { density: s.density, dieCut: s.dieCut && !isT16, paperGap: s.paperGap ?? 3, cutMode: s.cut ?? 0, avoidFrameMarkers: s.link === 'ble' });
 	if (job.buffers.length !== o.buffers.length) throw new Error(`printer got ${o.buffers.length} buffers, expected ${job.buffers.length}`);
 	job.buffers.forEach((b, i) => {
 		if (hex(b) !== hex(o.buffers[i])) throw new Error(`buffer ${i} differs from the encoder's`);
@@ -390,21 +412,21 @@ const UNITS: [string, () => void][] = [
 	[
 		'name routing',
 		() => {
-			const cases: [string, string, string | undefined, string | undefined][] = [
-				['T0126E2507010001', 't15', 'E10', undefined],
-				['T0079A2401010001', 't15', 'A10 Plus', undefined],
-				['T0141B2401010001', 't15', 'A10 Pro', undefined],
-				['T0140A2401010001', 't15', 'T10 Pro', undefined],
-				['T0053B2408080014', 't5080', undefined, 'E16'],
-				['T0138A2401010001', 'e11', 'E11', undefined],
-				['T0148B2507018663', 't5080', 'T50M Pro', undefined],
+			const cases: [string, string, string | undefined, boolean][] = [
+				['T0126E2507010001', 't15', 'E10', false],
+				['T0079A2401010001', 't15', 'A10 Plus', false],
+				['T0141B2401010001', 't15', 'A10 Pro', false],
+				['T0140A2401010001', 't15', 'T10 Pro', false],
+				['T0053B2408080014', 't15', 'E16', true],
+				['T0138A2401010001', 'e11', 'E11', false],
+				['T0148B2507018663', 't5080', 'T50M Pro', false],
 				// RD_DEV_NAME over classic Bluetooth, as a T0179G… E10 answers it.
-				['E10pro', 't15', undefined, undefined],
-				['E16', 't5080', undefined, 'E16']
+				['E10pro', 't15', undefined, false],
+				['E16', 't15', undefined, true]
 			];
-			for (const [name, family, model, unsupported] of cases) {
-				const got = [familyFromBluetoothName(name), modelNameFromBluetoothName(name), unsupportedBluetoothModel(name)];
-				if (JSON.stringify(got) !== JSON.stringify([family, model, unsupported])) throw new Error(`${name}: ${JSON.stringify(got)}`);
+			for (const [name, family, model, t16] of cases) {
+				const got = [familyFromBluetoothName(name), modelNameFromBluetoothName(name), usesT16Process(name)];
+				if (JSON.stringify(got) !== JSON.stringify([family, model, t16])) throw new Error(`${name}: ${JSON.stringify(got)}`);
 			}
 		}
 	],

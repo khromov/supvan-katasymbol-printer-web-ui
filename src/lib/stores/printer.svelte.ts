@@ -113,7 +113,7 @@ function bleErrorMessage(e: unknown, deviceName?: string): string {
 	if (/adapter|bluetooth is (off|disabled)|not available/i.test(raw))
 		return 'Bluetooth is turned off or unavailable on this device. Turn it on and try again.';
 	if (err?.name === 'NotFoundError' || /no services matching/i.test(raw))
-		return "This printer doesn't offer a Bluetooth LE service the app knows. Make sure it's a T50/T80, E10/T10-series, E11 or E12 printer, or try USB." + linuxSerialHint(deviceName);
+		return "This printer doesn't offer a Bluetooth LE service the app knows. Make sure it's a T50/T80, E10/T10-series, E16, E11 or E12 printer, or try USB." + linuxSerialHint(deviceName);
 	if (err?.name === 'NetworkError' || /gatt|connect/i.test(raw))
 		return "Couldn't connect to the printer over Bluetooth. Check that it's switched on, close the Katasymbol or SUPRINT app on other phones or tablets, and try again." + linuxSerialHint(deviceName);
 	if (err?.code === 'timeout')

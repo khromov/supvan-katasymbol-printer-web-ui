@@ -1,4 +1,4 @@
-import { familyFromBluetoothName, findModel, HID_FILTERS, modelNameFromBluetoothName, unsupportedBluetoothModel, type DeviceModel } from './devices';
+import { familyFromBluetoothName, findModel, HID_FILTERS, modelNameFromBluetoothName, usesT16Process, type DeviceModel } from './devices';
 import { WebBluetoothTransport } from './ble';
 import { GDriver } from './families/g';
 import { probeSpInterface, SpDriver } from './families/sp';
@@ -36,12 +36,6 @@ export function createDriver(model: DeviceModel, transport: Transport): PrinterD
 
 /** A driver for a printer on a Bluetooth link. */
 export type BluetoothDriver = T5080BtDriver | T15BtDriver | E11BtDriver | E12BtDriver;
-
-/** Refuse Supvan printers whose protocol this app doesn't speak, rather than drive them as a T50/T80. */
-function assertSupported(devName: string | undefined) {
-	const model = unsupportedBluetoothModel(devName);
-	if (model) throw new PrinterError(`The ${model} isn't supported yet.`, 'unsupported');
-}
 
 const t15Model = (devName: string): DeviceModel => ({
 	productId: 0,
@@ -149,11 +143,10 @@ export async function openBluetoothPrinter(port: SerialPort, debug = false): Pro
 		driver.channel.debug = debug;
 		await driver.handshake();
 		const devName = await driver.readDeviceName().catch(() => '');
-		assertSupported(devName);
 		const family = familyFromBluetoothName(devName);
 		if (family === 't15') {
 			driver.channel.dispose();
-			const t15 = new T15BtDriver(transport, devName);
+			const t15 = new T15BtDriver(transport, devName, 'spp', usesT16Process(devName) ? 16 : 15);
 			t15.channel.debug = debug;
 			return { model: t15Model(devName), driver: t15, transport };
 		}
@@ -194,14 +187,13 @@ export async function bluetoothAvailable(): Promise<boolean | undefined> {
 export const requestBlePrinter = () => WebBluetoothTransport.request();
 
 /**
- * Open a printer over BLE, by its advertised name: E10/T10 series, E11, E12 or T50/T80. The T50/T80
+ * Open a printer over BLE, by its advertised name: E10/T10 series, E16, E11, E12 or T50/T80. The T50/T80
  * doesn't answer data frames there. The E10/T10 are driven like the iOS app drives them: writes
  * without response where the printer allows it, and a reply expected for every data frame. The E12
  * only takes writes without response and also answers every data frame; the E11 is driven like the
  * Android apps drive it, which is how they drive the E12 too.
  */
 export async function openBlePrinter(device: BluetoothDevice, debug = false): Promise<{ model: DeviceModel; driver: BluetoothDriver; transport: WebBluetoothTransport }> {
-	assertSupported(device.name);
 	const family = familyFromBluetoothName(device.name);
 	const isT15 = family === 't15';
 	const transport = await WebBluetoothTransport.open(device, { preferWithoutResponse: family !== 't5080' });
@@ -219,7 +211,7 @@ export async function openBlePrinter(device: BluetoothDevice, debug = false): Pr
 			return { model: e12Model(), driver: e12, transport };
 		}
 		if (isT15) {
-			const t15 = new T15BtDriver(transport, device.name ?? '', 'ble');
+			const t15 = new T15BtDriver(transport, device.name ?? '', 'ble', usesT16Process(device.name) ? 16 : 15);
 			t15.channel.debug = debug;
 			await t15.handshake();
 			return { model: t15Model(device.name ?? ''), driver: t15, transport };

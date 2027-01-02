@@ -363,7 +363,9 @@ export class T15BtDriver implements PrinterDriver {
 		 * "E10pro"): picks the battery scale, the head rate and how data frames are written.
 		 */
 		readonly deviceName = '',
-		readonly link: T15Link = 'spp'
+		readonly link: T15Link = 'spp',
+		/** SUPRINT's printing process: 15 for the E10/T10 series, 16 for the E16/T16/A16. */
+		readonly process: 15 | 16 = 15
 	) {
 		this.channel = new FrameChannel(transport, LINKS[link].channel);
 	}
@@ -433,7 +435,7 @@ export class T15BtDriver implements PrinterDriver {
 	private async transfer(stream: Uint8Array, signal?: AbortSignal) {
 		const frames = t15DataFrames(stream);
 		await this.channel.command(T15_CMD.NEXTFRM_BULK, 512, frames.length, undefined, false);
-		const pacing = this.link === 'ble' ? { pieceSize: 128 } : this.deviceName.includes('E') ? { pieceSize: 128, pauseMs: 50 } : { pieceSize: 512 };
+		const pacing = this.link === 'ble' ? { pieceSize: 128 } : this.process === 16 || this.deviceName.includes('E') ? { pieceSize: 128, pauseMs: 50 } : { pieceSize: 512 };
 		await this.channel.sendFrames(frames, pacing, signal);
 		await sleep(50, signal);
 		await this.cmd(T15_CMD.BUF_FULL, 0);
@@ -446,7 +448,6 @@ export class T15BtDriver implements PrinterDriver {
 		const density = Math.min(T15_DENSITY.max, Math.max(T15_DENSITY.min, Math.round(opts.density) || T15_DENSITY.default));
 		const report = (phase: Parameters<NonNullable<PrintOptions['onProgress']>>[0]['phase'], page: number) =>
 			onProgress?.({ phase, page, pages: total });
-		const { polls, pollMs } = LINKS[this.link];
 
 		report('preparing', 0);
 		// Offsets are in dots here, within the apps' -9..9.
@@ -458,10 +459,32 @@ export class T15BtDriver implements PrinterDriver {
 		// Like the app, the loaded tape decides die-cut and gap; without a reading, the chosen label.
 		const dieCut = this.media ? this.media.dieCut : label.paperType === 1 || label.paperType === 2;
 		const paperGap = this.media ? this.media.gap : label.gap || 3;
-		const job = encodeT15Job(labels, { density, dieCut, paperGap, cutMode: opts.cutType ?? 0, avoidFrameMarkers: this.link === 'ble' }, this.compress);
+		const isT16 = this.process === 16;
+		const encode = (grids: Grid[], dieCutLead: boolean) =>
+			encodeT15Job(grids, { density, dieCut: dieCutLead, paperGap, cutMode: opts.cutType ?? 0, avoidFrameMarkers: this.link === 'ble' }, this.compress);
+		// Only single-label jobs with the 48-column lead are proven on a real E16 (CcHhDdOo/katasymbol-e16).
+		const jobs = isT16 ? labels.map((g) => encode([g], false)) : [encode(labels, dieCut)];
 
-		// 1. Wait for the printer to be idle (the apps go on regardless), then check it can print.
+		let printed = 0;
+		for (const job of jobs) {
+			await this.runJob(job, density, (phase, page) => report(phase, printed + page), signal);
+			printed += job.perLabel.length;
+		}
+		report('done', total);
+	}
+
+	private async runJob(job: T15Job, density: number, report: (phase: 'checking' | 'sending' | 'printing', page: number) => void, signal?: AbortSignal) {
+		const { polls, pollMs } = LINKS[this.link];
+		const isT16 = this.process === 16;
+		const headRate = t15HeadRate(density, this.link === 'spp' && !isT16 ? this.deviceName : '');
+		// Neither app minds a missing reply to the density command.
+		const setDensity = () => this.cmd(T15_CMD.SET_HEADRATE, headRate).catch(() => {});
+
 		report('checking', 0);
+		if (isT16) {
+			await setDensity();
+			await this.cmd(T15_CMD.CHECK_DEVICE);
+		}
 		let s: PrinterStatus | undefined;
 		for (let i = 0; i < polls; i++) {
 			await sleep(pollMs, signal);
@@ -471,21 +494,13 @@ export class T15BtDriver implements PrinterDriver {
 		const err = s && printError(s, false);
 		if (err) throw new PrinterError(err, 'device');
 
-		// 2. Density and start. Neither app minds a missing reply to the density command.
-		const headRate = t15HeadRate(density, this.link === 'spp' ? this.deviceName : '');
-		await this.cmd(T15_CMD.SET_HEADRATE, headRate).catch(() => {});
+		if (!isT16) await setDensity();
 		await this.cmd(T15_CMD.START_PRINT, 0);
 		try {
-			for (let i = 0; i < polls; i++) {
-				await sleep(pollMs, signal);
-				s = await this.getStatus();
-				if (s.printing) break;
-			}
-			if (!s?.printing) throw new PrinterError('Printer did not start printing', 'timeout');
+			if (!isT16) await this.waitForPrinting(signal);
 			// Neither app checks the reply to PAPER_BACK either.
 			await this.cmd(T15_CMD.PAPER_BACK, job.backFrames).catch(() => {});
 
-			// 3. Every 20 ms: status, then the next buffer once the printer has room.
 			let n = 0;
 			for (let label = 0; label < job.perLabel.length; label++) {
 				report('sending', label + 1);
@@ -501,21 +516,29 @@ export class T15BtDriver implements PrinterDriver {
 				}
 			}
 
-			// 4. Wait for the printer to finish (100 ms polls).
-			report('printing', total);
+			const labelCount = job.perLabel.length;
+			report('printing', labelCount);
 			for (let tries = 0; ; tries++) {
 				await sleep(100, signal);
 				s = await this.getStatus();
 				if (s.raw[14] & 0x10) throw new PrinterError('Install the label tape correctly', 'device');
-				report('printing', Math.min(total, s.pagesPrinted + 1));
+				report('printing', Math.min(labelCount, s.pagesPrinted + 1));
 				if (!s.printing && !s.busy) break;
 				if (tries >= 1200) throw new PrinterError('Printer did not finish printing', 'timeout');
 			}
-			report('done', total);
 		} catch (e) {
 			await this.stop().catch(() => {});
 			throw e;
 		}
+	}
+
+	private async waitForPrinting(signal?: AbortSignal) {
+		const { polls, pollMs } = LINKS[this.link];
+		for (let i = 0; i < polls; i++) {
+			await sleep(pollMs, signal);
+			if ((await this.getStatus()).printing) return;
+		}
+		throw new PrinterError('Printer did not start printing', 'timeout');
 	}
 
 	/** stopPrint: STOP if printing, then poll every 20 ms (up to 50 times) until it stops. */

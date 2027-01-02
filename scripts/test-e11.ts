@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { familyFromBluetoothName, modelNameFromBluetoothName, unsupportedBluetoothModel } from '../src/lib/printer/devices.ts';
+import { familyFromBluetoothName, modelNameFromBluetoothName, usesT16Process } from '../src/lib/printer/devices.ts';
 import { E11BtDriver, E11_END_MARGIN_MM, E11_OFFSET, e11Margins, e11Raster, encodeE11Label } from '../src/lib/printer/families/e11.ts';
 import { t15Compress } from '../src/lib/printer/families/t15.ts';
 import type { Bitmap, LabelSpec, PrinterStatus } from '../src/lib/printer/types.ts';
@@ -429,19 +429,19 @@ const UNITS: [string, () => void][] = [
 	[
 		'name routing',
 		() => {
-			const cases: [string, string, string | undefined, string | undefined][] = [
-				['T0138A2401010001', 'e11', 'E11', undefined],
-				['T0184B2401010001', 'e11', 'E11', undefined],
-				['T0227E2401010001', 'e11', 'E11', undefined],
-				['E11', 'e11', undefined, undefined],
-				['T0195A260420I470', 'e12', 'E12', undefined],
-				['T0126E2507010001', 't15', 'E10', undefined],
-				['T0053B2408080014', 't5080', undefined, 'E16'],
-				['T0148B2507018663', 't5080', 'T50M Pro', undefined]
+			const cases: [string, string, string | undefined, boolean][] = [
+				['T0138A2401010001', 'e11', 'E11', false],
+				['T0184B2401010001', 'e11', 'E11', false],
+				['T0227E2401010001', 'e11', 'E11', false],
+				['E11', 'e11', undefined, false],
+				['T0195A260420I470', 'e12', 'E12', false],
+				['T0126E2507010001', 't15', 'E10', false],
+				['T0053B2408080014', 't15', 'E16', true],
+				['T0148B2507018663', 't5080', 'T50M Pro', false]
 			];
-			for (const [name, family, model, unsupported] of cases) {
-				const got = [familyFromBluetoothName(name), modelNameFromBluetoothName(name), unsupportedBluetoothModel(name)];
-				if (JSON.stringify(got) !== JSON.stringify([family, model, unsupported])) throw new Error(`${name}: ${JSON.stringify(got)}`);
+			for (const [name, family, model, t16] of cases) {
+				const got = [familyFromBluetoothName(name), modelNameFromBluetoothName(name), usesT16Process(name)];
+				if (JSON.stringify(got) !== JSON.stringify([family, model, t16])) throw new Error(`${name}: ${JSON.stringify(got)}`);
 			}
 		}
 	],

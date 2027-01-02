@@ -195,11 +195,8 @@ const E11_NAME_PREFIXES: [string, string][] = [
 	'T0138', 'T0139', 'T0181', 'T0182', 'T0183', 'T0184', 'T0224', 'T0225', 'T0216', 'T0217', 'T0218', 'T0219', 'T0226', 'T0227'
 ].map((p) => [p, 'E11'] as [string, string]);
 
-/**
- * Supvan Bluetooth printers with other protocols this app doesn't speak yet, so they aren't taken
- * for a T50/T80: the E16/T16/A16 (SUPRINT printing process 16).
- */
-const UNSUPPORTED_NAME_PREFIXES: [string, string][] = [
+/** Bluetooth name prefixes of the E16, T16 and A16 (SUPRINT printing process 16). */
+const T16_NAME_PREFIXES: [string, string][] = [
 	...['T0053', 'T0105', 'T0054', 'T0107', 'T0055', 'T0106', 'T0122', 'T0123'].map((p) => [p, 'E16'] as [string, string]),
 	...['T0047', 'T0052'].map((p) => [p, 'T16'] as [string, string]),
 	...['T0056', 'T0069'].map((p) => [p, 'A16'] as [string, string])
@@ -214,27 +211,23 @@ const T15_MODEL_NAMES = /^(E10|T10|T11|T12|A10)|^T1$/i;
 const E12_MODEL_NAMES = /^(E12|G15$)/i;
 /** The apps never ask an E11 for RD_DEV_NAME, so what it answers is a guess. */
 const E11_MODEL_NAMES = /^E11/i;
-const UNSUPPORTED_MODEL_NAMES = /^(E16|T16|A16)/i;
+const T16_MODEL_NAMES = /^(E16|T16|A16)/i;
 
-/** Model name of a Bluetooth printer this app can't drive yet, if the name is one. */
-export function unsupportedBluetoothModel(name: string | undefined): string | undefined {
-	if (!name) return undefined;
-	return UNSUPPORTED_NAME_PREFIXES.find(([p]) => name.startsWith(p))?.[1] ?? (UNSUPPORTED_MODEL_NAMES.test(name) ? name : undefined);
-}
+export const usesT16Process = (name = ''): boolean => T16_NAME_PREFIXES.some(([p]) => name.startsWith(p)) || T16_MODEL_NAMES.test(name);
 
 /** Model name for a Bluetooth device name, or undefined if it isn't a known prefix. */
 export function modelNameFromBluetoothName(name: string | undefined): string | undefined {
 	if (!name) return undefined;
-	return [T15_NAME_PREFIXES, E11_NAME_PREFIXES, E12_NAME_PREFIXES, BT_NAME_PREFIXES].map((list) => list.find(([p]) => name.startsWith(p))).find(Boolean)?.[1];
+	return [T15_NAME_PREFIXES, T16_NAME_PREFIXES, E11_NAME_PREFIXES, E12_NAME_PREFIXES, BT_NAME_PREFIXES].map((list) => list.find(([p]) => name.startsWith(p))).find(Boolean)?.[1];
 }
 
 /**
- * Family of a Bluetooth printer by its Bluetooth name or its RD_DEV_NAME model name: the T10/T15
- * series, the E11, the E12, else the T50/T80 series.
+ * Family of a Bluetooth printer by its Bluetooth name or its RD_DEV_NAME model name. The E16 is in
+ * the T15 family because it takes the same tapes and has the same head.
  */
 export function familyFromBluetoothName(name: string | undefined): Family {
 	if (!name) return 't5080';
-	if (T15_NAME_PREFIXES.some(([p]) => name.startsWith(p)) || T15_MODEL_NAMES.test(name)) return 't15';
+	if (T15_NAME_PREFIXES.some(([p]) => name.startsWith(p)) || T15_MODEL_NAMES.test(name) || usesT16Process(name)) return 't15';
 	if (E11_NAME_PREFIXES.some(([p]) => name.startsWith(p)) || E11_MODEL_NAMES.test(name)) return 'e11';
 	if (E12_NAME_PREFIXES.some(([p]) => name.startsWith(p)) || E12_MODEL_NAMES.test(name)) return 'e12';
 	return 't5080';

@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { familyFromBluetoothName, modelNameFromBluetoothName, unsupportedBluetoothModel } from '../src/lib/printer/devices.ts';
+import { familyFromBluetoothName, modelNameFromBluetoothName, usesT16Process } from '../src/lib/printer/devices.ts';
 import { buildE12Buffers, chunkE12Buffers, E12BtDriver, e12Raster, parseE12Status } from '../src/lib/printer/families/e12.ts';
 import type { Bitmap, LabelSpec } from '../src/lib/printer/types.ts';
 import { T15Emulator } from './t15-emulator.ts';
@@ -87,9 +87,9 @@ const MATERIAL = hex('7e5a380010035530780a0000000000000000000000001ddfccda141080
 
 // ---- Device names ----
 
-check('E12 by Bluetooth name', familyFromBluetoothName('T0195A260420I470') === 'e12' && modelNameFromBluetoothName('T0195A260420I470') === 'E12' && !unsupportedBluetoothModel('T0195A260420I470'));
+check('E12 by Bluetooth name', familyFromBluetoothName('T0195A260420I470') === 'e12' && modelNameFromBluetoothName('T0195A260420I470') === 'E12' && !usesT16Process('T0195A260420I470'));
 check('E12 by RD_DEV_NAME "G15"', familyFromBluetoothName('G15') === 'e12');
-check('E11 has its own driver', familyFromBluetoothName('T0138A123') === 'e11' && !unsupportedBluetoothModel('T0138A123'));
+check('E11 has its own driver', familyFromBluetoothName('T0138A123') === 'e11' && !usesT16Process('T0138A123'));
 check('E10 unchanged', familyFromBluetoothName('T0179G2507010001') === 't15');
 check('T50 unchanged', familyFromBluetoothName('T0148B2507018663') === 't5080');
 
