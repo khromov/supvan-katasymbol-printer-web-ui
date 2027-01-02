@@ -180,9 +180,11 @@ class TemplatesStore {
 		return this.write(existing ? list.map((x) => (x.id === existing.id ? t : x)) : [...list, t]);
 	}
 
-	/** Replace a template's design with the current one, keeping its name. */
-	overwrite(id: string): boolean {
-		return this.write(this.fresh().map((t) => (t.id === id ? { ...editor.design, id, name: t.name, savedAt: Date.now() } : t)));
+	/** Replace a template's design with the current one, keeping its name. If another tab deleted it, it is saved anew. */
+	overwrite({ id, name }: Template): boolean {
+		const list = this.fresh();
+		if (!list.some((t) => t.id === id)) return this.save(name);
+		return this.write(list.map((t) => (t.id === id ? { ...editor.design, id, name: t.name, savedAt: Date.now() } : t)));
 	}
 
 	/** Rename a template. A name another template already has is refused, so names stay unique. */
